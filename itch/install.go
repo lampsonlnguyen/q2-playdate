@@ -80,6 +80,22 @@ func luaPDZ(file *zip.File) bool {
 		binary.LittleEndian.Uint32(header[12:])&0x40000000 == 0
 }
 
+// nativePDEX reports whether a pdex.bin is an unencrypted Playdate executable.
+func nativePDEX(file *zip.File) bool {
+	if file == nil || file.UncompressedSize64 < 48 || file.UncompressedSize64 > 16<<20 {
+		return false
+	}
+	r, err := file.Open()
+	if err != nil {
+		return false
+	}
+	defer r.Close()
+	var header [16]byte
+	_, err = io.ReadFull(r, header[:])
+	return err == nil && string(header[:12]) == "Playdate PDX" &&
+		binary.LittleEndian.Uint32(header[12:])&0x40000000 == 0
+}
+
 func installZIP(reader io.ReaderAt, size int64, dir, name string) error {
 	archive, err := zip.NewReader(reader, size)
 	if err != nil || len(archive.File) > 4096 {
@@ -109,12 +125,16 @@ func installZIP(reader io.ReaderAt, size int64, dir, name string) error {
 			continue
 		}
 		prefix := strings.TrimSuffix(entry, "pdxinfo")
-		if folded[strings.ToLower(prefix+"pdex.bin")] ||
-			!luaPDZ(files[prefix+"main.pdz"]) {
+		native := folded[strings.ToLower(prefix+"pdex.bin")]
+		lua := folded[strings.ToLower(prefix+"main.pdz")]
+		// A Lua game (main.pdz) or a C game (pdex.bin); games that mix
+		// both are not supported yet.
+		if native == lua || (lua && !luaPDZ(files[prefix+"main.pdz"])) ||
+			(native && !nativePDEX(files[prefix+"pdex.bin"])) {
 			continue
 		}
 		if found {
-			return errors.New("Archive contains multiple Lua bundles")
+			return errors.New("Archive contains multiple Playdate bundles")
 		}
 		root, found = prefix, true
 	}

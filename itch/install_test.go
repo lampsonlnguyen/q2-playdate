@@ -48,7 +48,7 @@ func TestInstallZIP(t *testing.T) {
 		t.Fatalf("duplicate: %v", err)
 	}
 	for name, value := range map[string][]byte{
-		"Release/Demo.pdx/pdex.bin": []byte("native"),
+		"Release/Demo.pdx/pdex.bin": append([]byte("Playdate PDX"), make([]byte, 36)...), // Lua and C mixed
 		"../escape": []byte("traversal"),
 		"Release/Demo.pdx/ASSETS/demo.txt": []byte("case collision"),
 	} {
@@ -58,6 +58,19 @@ func TestInstallZIP(t *testing.T) {
 			t.Fatalf("accepted %s", name)
 		}
 		delete(entries, name)
+	}
+	native := map[string][]byte{
+		"Native.pdx/pdxinfo": []byte("name=Native"),
+		"Native.pdx/pdex.bin": append([]byte("Playdate PDX"), make([]byte, 36)...),
+	}
+	archive = fixture(t, native)
+	if err := installZIP(archive, archive.Size(), dir, "Native.pdx"); err != nil {
+		t.Fatalf("C game: %v", err)
+	}
+	native["Native.pdx/pdex.bin"][15] = 0x40
+	archive = fixture(t, native)
+	if err := installZIP(archive, archive.Size(), dir, "Encrypted.pdx"); err == nil {
+		t.Fatal("accepted an encrypted pdex.bin")
 	}
 	data[15] = 0x40
 	archive = fixture(t, entries)
