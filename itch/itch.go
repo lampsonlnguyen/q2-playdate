@@ -30,12 +30,12 @@ const maxPage = 2 << 20
 const agent = "q2-playdate (https://github.com/lampsonlnguyen/q2-playdate)"
 
 var (
-	errVisit   = errors.New("Open the itch.io page for this download")
+	errVisit    = errors.New("Open the itch.io page for this download")
 	errNoBundle = errors.New("No supported Playdate bundle in the free files")
-	errConnect = errors.New("Could not reach itch.io. Check Q2 Wi-Fi")
-	errExists  = errors.New("This game is already in your library")
-	gameSlug   = regexp.MustCompile(`^/[a-zA-Z0-9_-]+/?$`)
-	csrfTag    = regexp.MustCompile(`name="csrf_token"\s+(?:content|value)="([^"]+)"`)
+	errConnect  = errors.New("Could not reach itch.io. Check Q2 Wi-Fi")
+	errExists   = errors.New("This game is already in your library")
+	gameSlug    = regexp.MustCompile(`^/[a-zA-Z0-9_-]+/?$`)
+	csrfTag     = regexp.MustCompile(`name="csrf_token"\s+(?:content|value)="([^"]+)"`)
 )
 
 func permitted(u *url.URL) bool {

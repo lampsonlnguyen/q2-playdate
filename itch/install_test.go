@@ -33,8 +33,8 @@ func TestInstallZIP(t *testing.T) {
 	dir := t.TempDir()
 	data := append([]byte("Playdate PDZ"), 0, 0, 0, 0)
 	entries := map[string][]byte{
-		"Release/Demo.pdx/pdxinfo": []byte("name=Demo"),
-		"Release/Demo.pdx/main.pdz": data,
+		"Release/Demo.pdx/pdxinfo":         []byte("name=Demo"),
+		"Release/Demo.pdx/main.pdz":        data,
 		"Release/Demo.pdx/assets/demo.txt": []byte("asset"),
 	}
 	archive := fixture(t, entries)
@@ -48,8 +48,8 @@ func TestInstallZIP(t *testing.T) {
 		t.Fatalf("duplicate: %v", err)
 	}
 	for name, value := range map[string][]byte{
-		"Release/Demo.pdx/pdex.bin": append([]byte("Playdate PDX"), make([]byte, 36)...), // Lua and C mixed
-		"../escape": []byte("traversal"),
+		"Release/Demo.pdx/pdex.bin":        append([]byte("Playdate PDX"), make([]byte, 36)...), // Lua and C mixed
+		"../escape":                        []byte("traversal"),
 		"Release/Demo.pdx/ASSETS/demo.txt": []byte("case collision"),
 	} {
 		entries[name] = value
@@ -60,7 +60,7 @@ func TestInstallZIP(t *testing.T) {
 		delete(entries, name)
 	}
 	native := map[string][]byte{
-		"Native.pdx/pdxinfo": []byte("name=Native"),
+		"Native.pdx/pdxinfo":  []byte("name=Native"),
 		"Native.pdx/pdex.bin": append([]byte("Playdate PDX"), make([]byte, 36)...),
 	}
 	archive = fixture(t, native)
