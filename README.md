@@ -1,20 +1,14 @@
 # Q2 Playdate
 
-An experimental Playdate compatibility project for the Shanling Q2 running Q2 Pod. The first goal is to run a small, Lua-only Playdate demo from an unpacked `.pdx` directory as a standalone microSD app under **Library → Games**.
+A Playdate player for the Shanling Q2 running Q2 Pod. It runs unpacked, unencrypted `.pdx` games from the microSD card as a card app under **Library → Games**: Lua games through a Playdate-compatible Lua runtime, and C games (`pdex.bin`, ARM Thumb code) under the Unicorn CPU emulator with the Playdate C API answered by the player.
 
-**Status:** M4 adds experimental audio, saves, timers and procedural sprites. The Lua loader has passed desktop and MIPS32 emulation tests. Physical Q2 testing is pending.
+**Status:** C games run in desktop and MIPS emulation, including the Playdate SDK's C examples (Hello World, Life, Sprite Game, Sprite Collisions, Tilemap, bach.mid, JSON, networking). Physical Q2 testing of this build is pending. Earlier builds did not start on the Q2: they were static legacy-NaN binaries, which the X2000's kernel will not run. The card is now built for the Q2's nan2008/FP64 glibc like other Q2 Pod apps.
 
-## Try the crank demo
+## Install
 
-Build the card ZIP using a MIPS32 little-endian Linux cross-compiler with its target zlib development files, `readelf`, `zip`, Go 1.23 or newer, and system CA certificates:
+Download `q2-playdate-card.zip` from the latest successful **Build Q2 Playdate** run (or a release) and extract it to the microSD root, keeping the hidden `.playdate` folder. In Q2 Pod, open **Library → Games → Q2 Playdate**. Copy unpacked games to `.playdate/games/<title>.pdx/` and reopen the app to refresh the library. The built-in Crank Demo is always the first card. The single-screen picker supports up to 63 user bundles.
 
-```sh
-make card BUILD=build/mipsel CC=mipsel-linux-gnu-gcc LDFLAGS=-static
-```
-
-The build uses `pdc` from PATH or downloads the pinned Linux compiler from Panic with `curl` and `tar`. Run `make sdk` to fetch it separately, or pass `PDC=/path/to/PlaydateSDK/bin/pdc` to use your own SDK.
-
-Extract `build/mipsel/q2-playdate-card.zip` to the microSD root. In Q2 Pod, reopen **Library → Games → Q2 Playdate**. Copy trusted, unpacked Lua bundles to `.playdate/games/<title>.pdx/` and reopen the app to refresh the library. The built-in Crank Demo is always the first card. Other cards use their folder names and generic artwork. The single-screen picker supports up to 63 user bundles.
+If the app does not start or a game fails, read `.playdate/last-error.txt` on the card: start-up failures (framebuffer, input socket, user id) and game errors are written there. `.playdate/last-run.txt` records frame timing and peak memory.
 
 | Q2 control | Library | In a game |
 | --- | --- | --- |
@@ -25,15 +19,34 @@ Extract `build/mipsel/q2-playdate-card.zip` to the microSD root. In Q2 Pod, reop
 | Touch | Swipe, tap side covers, or tap the centre cover to play | B or menu |
 | Hold Return | Exit | Exit |
 
-The in-game menu offers Resume, Game Library, and Exit to Q2 Pod. It sits above the game picture and B sits below it. The Crank Demo doubles crank travel while A is held and resets the marker on B. Q2 Pod stops music when launching the app so it can forward the side keys. Returning to the library or exiting a game writes frame timing and peak process RSS to `.playdate/last-run.txt`.
+The in-game menu offers Resume, Game Library, and Exit to Q2 Pod; C games get the pause and resume events. The 400 × 240 game picture scales to 320 × 192 with centred bilinear smoothing and is drawn 90° clockwise on the 320 × 375 panel, as q2-pico8 does.
 
-The 400 × 240 game picture scales to 320 × 192 using centered bilinear smoothing. The picture is centered in the Q2’s 375 × 320 view. On the 320 × 375 framebuffer, the renderer writes it 90° clockwise, following the same screen mapping as q2-pico8. It flips framebuffer pages when supported and writes to the visible page otherwise. Graphics support includes rectangle outlines and one-pixel lines. The runtime supports a small graphics API, crank deltas, and held/just-pressed/just-released button queries. The loader resolves bundled Lua imports in `main.pdz`. Games may still require Playdate APIs that are unavailable. The current player requires an unencrypted Lua bundle. The picker displays the loader or Lua error and stays open.
+## C games
+
+A C game's `pdex.bin` is loaded at the Playdate's addresses, relocated, and run as Cortex-M7 Thumb code in Unicorn. API calls land on an unmapped trap page; the player decodes the arguments with the ARM hard-float calling convention (floats and `PDRect` in VFP registers, variadic calls in core registers) and answers them on the host. Implemented:
+
+- **system:** `realloc` (a 16 MB game heap), formatted logging and `formatString`, `error`, time and epoch functions, the update and button callbacks, buttons, crank change and angle, System-menu items, elapsed time, date conversion, `exitToLauncher`.
+- **graphics:** bitmaps (new, load `.pdi`, copy, rotate, masks, pixels, `getBitmapData`), bitmap tables (`.pdt`), fonts (`.pft`, with a built-in system font), drawing contexts and stencils, draw modes, clip rects, draw offset, patterns, lines with caps and widths, rects, round rects, ellipses and arcs, triangles, polygons, text (also in a rect, with wrapping), tilemaps, the frame and display buffers, `display`, `drawFPS`.
+- **display:** refresh rate, scale, inversion, flip, offset, mosaic.
+- **file:** open, read, write, seek, stat, listfiles, mkdir, unlink, rename; reads look in the saves folder, then the bundle.
+- **sprite:** the display list with dirty-rect redraw, draw and update functions, z-order, clip rects, tilemaps, and collisions (`moveWithCollisions`, `checkCollisions`, queries along lines, in rects and at points) with slide, freeze, overlap and bounce responses.
+- **sound:** samples and sample players, file players (PCM and ADPCM `.pda`/`.wav`, and MP3 through minimp3), synths with square, triangle, sine, noise and sawtooth waves and an ADSR envelope, channels with volume and pan, and game-supplied callback sources, mixed at 48 kHz into the headphone output. Sequences, instruments, effects and modulators are accepted silently.
+
+Not yet: games that mix Lua and C (a `main.pdz` whose Lua code calls into C), video, JSON decoding, networking, scoreboards. A C game with a stub `main.pdz` runs when its C code sets the update callback.
+
+Run a C game headless on the desktop:
+
+```sh
+Q2_FRAMES=120 Q2_CRANK=3 Q2_BUTTONS="30:32,32:0" Q2_FRAME_OUT=frame.pbm build/host/q2-playdate Game.pdx
+```
+
+`Q2_BUTTONS` lists `frame:mask` changes (Left 1, Right 2, Up 4, Down 8, B 16, A 32); the last displayed frame is written as a PBM.
 
 ## Download free games from itch.io
 
 Connect the Q2 to Wi-Fi. In the game library, press **Play/Pause** or tap **Get Games** to open itch.io's free Playdate catalog. Browse with the wheel or Previous/Next, press **Centre** to download, and press **Return** to go back or cancel. The library refreshes when you return.
 
-The downloader accepts guest-accessible ZIPs containing one unpacked Lua bundle with `main.pdz`. It skips paid downloads, ARM binaries and encrypted bundles. A downloaded game may still require Playdate APIs the player does not implement. Only launch games from creators you trust. Downloads are staged on the microSD card, with a 48 MiB download and 64 MiB unpacked limit. Existing installs are preserved. The helper uses the packaged TLS trust bundle, which can be supplied at build time with `Q2_CA_BUNDLE`.
+The downloader accepts guest-accessible ZIPs containing one unpacked bundle: a Lua game with `main.pdz` or a C game with `pdex.bin`. It skips paid downloads, games that mix Lua and C, and encrypted bundles. A downloaded game may still require Playdate APIs the player does not implement. Only launch games from creators you trust. Downloads are staged on the microSD card, with a 48 MiB download and 64 MiB unpacked limit. Existing installs are preserved. The helper uses the packaged TLS trust bundle, which can be supplied at build time with `Q2_CA_BUNDLE`.
 
 Run `make check-itch` for the host-side downloader checks.
 
@@ -52,45 +65,32 @@ The audio path targets the built-in headphone jack via ALSA at 48 kHz. The Lua s
 
 `playdate.file` is implemented with a two-root path model. Reads check the per-game saves directory first, then the bundle directory (matching the SDK's `kFileRead` rule: Data folder first, then the `.pdx`). Writes, `mkdir`, `delete`, and `rename` operate only in the saves directory; bundles are read-only on the device. A leading `/` maps to the saves root, so XTRIS's `/Shared/...` lands in `.playdate/saves/Shared/...`. Paths with `..` components are rejected. Supported: `open` (`kFileRead` = 1, `kFileReadData` = 2, `kFileWrite` = 4, `kFileAppend` = 8), file `read` / `readline` / `write` / `flush` / `seek` / `tell` / `close`, plus `exists`, `isdir`, `listFiles` (merged bundle + saves listing, directories with a trailing `/`), `mkdir`, `delete`, `getSize`, `getType` (`"file"` / `"directory"`), `modtime`, and `rename`. `read(n)` returns up to `n` bytes; `read()` with no argument reads the rest of the file; both return `nil` at end of file. Each read is capped at 1 MiB and at most 64 files may be open at once. `playdate.metadata` is populated from the bundle's `pdxinfo` (bundleID, version, buildNumber, and the other keys as strings); a missing `pdxinfo` yields an empty table. `playdate.file.load` / `run` (`.pdz` loading) is not implemented.
 
-## Build the Lua probe
+## Build
 
-On Ubuntu or WSL, install Git, Make, a C compiler, Python 3, and the zlib development headers (`zlib1g-dev`). Then run:
+Desktop build and tests (Git, Make, CMake, a C compiler, Python 3 with Pillow, zlib headers; `arm-none-eabi-gcc` or clang with ld.lld for the native test game):
 
 ```sh
 make check
 ```
 
-The standalone probe uses the same pinned Playdate-compatible Lua fork as Cranked to verify the bundle format and VM before integrating a fuller runtime. In headless mode the probe reads `main.pdz` from an unpacked bundle and runs its `main` Lua chunk once. It supplies an empty `playdate` table and supports bundled imports for trusted test fixtures. In headless mode the frame loop and card display are inactive.
-
-To build with a MIPS32 little-endian Linux compiler and its target zlib development files:
+The Q2 build uses clang and ld.lld against a sysroot made from the stock firmware: glibc 2.28 headers from Debian buster and the firmware's own nan2008 libraries.
 
 ```sh
-make BUILD=build/mipsel CC=mipsel-linux-gnu-gcc LDFLAGS=-static
+tools/q2-sysroot.sh 'Q2 Firmware V1.36.zip' build/q2-sysroot
+make q2-toolchain BUILD=build/q2 Q2_SYSROOT=$PWD/build/q2-sysroot
+# build zlib with CC=build/q2/q2-cc (see .github/workflows), then:
+make card BUILD=build/q2 Q2_SYSROOT=$PWD/build/q2-sysroot CPPFLAGS=-I<zlib>/include LDFLAGS=-L<zlib>/lib
 ```
 
-With QEMU user-mode installed, run the same fixtures against that build with `make check BUILD=build/mipsel CC=mipsel-linux-gnu-gcc LDFLAGS=-static RUNNER=qemu-mipsel`.
+`tools/q2-cc.in` becomes the compiler wrapper: MIPS32r2, `-mnan=2008 -mfp64`, linked dynamically with `/lib/ld-linux-mipsn8.so.1`, with q2-playdate's own start-up code (`src/q2_crt.c`) and 64-bit atomics (`src/q2_atomic.c`) in place of Debian's legacy-NaN `crt1.o` and libatomic. With QEMU user mode, `make check ... RUNNER="qemu-mipsel -L build/q2-sysroot"` runs every test against the Q2 binary. CI does all of this, builds the Playdate SDK's C examples with `pdc` and runs them, and uploads the card ZIP.
 
 ## Upstream projects
 
-- [Cranked](https://github.com/TheLogicMaster/Cranked) is the candidate runtime. It loads Playdate bundles and implements portions of the Playdate SDK. Its current core build links Unicorn for native ARM execution, so the first build task is to make the Lua path work independently.
+- [Cranked](https://github.com/TheLogicMaster/Cranked) (MIT) loads Playdate bundles under Unicorn. q2-playdate takes the `pdex.bin` layout, memory map and the C API table layout from it (`tools/gen_native_table.py`); the API implementation is q2-playdate's own.
+- [Unicorn](https://github.com/unicorn-engine/unicorn) (GPLv2) emulates the ARM CPU. The card binary links it, so the binary as distributed falls under the GPLv2; Unicorn's licence files ship in the card ZIP. [minimp3](https://github.com/lieff/minimp3) (CC0) decodes MP3. The system font is rendered from DejaVu Sans Bold (`licenses/DejaVu-LICENSE.txt`).
 - [Q2 Arcade](https://github.com/lampsonlnguyen/q2-arcade) provides a reference for the MIPS32 card app launcher, Linux framebuffer, and Q2 Pod input socket.
 - [CrankBoy](https://github.com/CrankBoyHQ/crankboy-app) runs Game Boy and Game Boy Color games on a Playdate. It is a separate port candidate for Game Boy emulation.
 - [Playdate SDK documentation](https://sdk.play.date/inside-playdate) describes the graphics, input, audio, and file APIs the runtime needs to support.
-
-## M5 native ARM feasibility probe
-
-The separate MIPS32 probe builds the ARM-only Unicorn revision pinned by Cranked. It loads a real, unencrypted `pdex.bin` produced by Playdate SDK 2.7.1 from an original Thumb fixture. It checks the init event argument, the return address, and the result of a 10,000-iteration loop. It reports cold-call time, 120 warm-call timings, and peak process RSS.
-
-On Ubuntu or WSL, use CMake, a MIPS little-endian Linux C toolchain with static target zlib, Arm GNU binutils, the Playdate SDK's `pdc`, and QEMU user-mode:
-
-```sh
-make check-native BUILD=build/mipsel CC=mipsel-linux-gnu-gcc \
-    PDC=/path/to/PlaydateSDK/bin/pdc RUNNER='qemu-mipsel -cpu XBurstR2'
-```
-
-To build the hardware test ZIP, run the same command with `native-card` in place of `check-native`. Extract `build/mipsel/q2-playdate-native-probe.zip` to the microSD root, keeping the hidden `.pdprobe` directory. On the Q2, open **Library → Games → Playdate ARM Probe** and press **Centre**. The benchmark runs once and returns to Games. Open `playdate-native-report.txt` at the card root to see the timings, peak RSS, and final PASS or FAIL. Each launch replaces the report. A report containing only the start line indicates the probe did not finish. The Lua player and this optional diagnostic install independently.
-
-The proof covers ARM execution only. The fixture has no relocations, BSS, API calls or graphics. The regular card app still supports Lua bundles. Native game support will need a general loader, the Playdate C API bridge, and measurements on the device.
 
 ## Milestones
 
@@ -99,11 +99,11 @@ The proof covers ARM execution only. The fixture has no relocations, BSS, API ca
 - [ ] **M2 — First playable demo.** Package the runtime as a Q2 Pod card app. Render the Playdate's 400 × 240 frame at 320 × 192, map wheel deltas to crank rotation, and test a demo that uses sprites and the crank. Record frame time and peak RSS on a physical Q2 and verify that Back exits cleanly to Q2 Pod.
 - [ ] **M3 — Controls and game library.** Add a microSD game picker, map D-pad and A/B inputs, test games that combine button presses with crank movement, and return a clear error for unsupported bundles.
 - [ ] **M4 — Audio, persistence, and Lua compatibility.** Add Q2 audio output and per-game save data. Test graphics, sprites, timers, input, and save/relaunch behavior across several unencrypted Lua homebrew titles. Document supported titles and their limitations.
-- [ ] **M5 — Native ARM feasibility.** The pinned Unicorn build executes an SDK-packed `pdex.bin` fixture in a MIPS32 user process under QEMU. The optional Games entry records timing and memory to microSD. Collect a physical Q2 report before deciding whether to integrate broader native support.
+- [x] **M5 — Native ARM games.** C games run under Unicorn with the Playdate C API bridge (system, graphics, display, file, sprites, sound); the SDK's C examples run in CI on the desktop and the Q2 build passes the native tests under QEMU. Measure frame time on a physical Q2.
 - [ ] **M6 — First public release.** Publish a reproducible MIPS build and installable microSD ZIP, with installation steps, controls, and a compatibility list based on hardware testing. A Lua-only release can ship if M5 remains experimental.
 
 ## Hardware and compatibility
 
 The [Q2 has 128 MB of RAM with no swap](https://github.com/DiamondBond/q2-pod/blob/main/docs/hardware.md). Measure runtime memory and frame pacing alongside Q2 Pod on physical hardware. The touch wheel can stand in for crank rotation, while games that require precise crank angles or simultaneous D-pad input need individual testing.
 
-An initial compatibility target is an unpacked, unencrypted Lua-only `.pdx` directory. Native C/C++ games contain ARM code and require the work in M5. Cranked currently reports that encrypted Catalog games are unsupported.
+Games must be unpacked and unencrypted; encrypted Catalog games are unsupported. C games run under emulation, so heavy games may run below full speed on the Q2's CPU.
