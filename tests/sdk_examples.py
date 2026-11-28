@@ -43,7 +43,19 @@ def main():
         if os.environ.get("Q2_PRINT_SOURCES"):
             print("FILES", name, sorted(str(p.relative_to(bundle)) for p in bundle.rglob("*")))
             for asset in sorted(bundle.rglob("*.pdt"))[:2]:
-                print("ASSET", asset.name, asset.stat().st_size, asset.read_bytes()[:64].hex())
+                raw = asset.read_bytes()
+                print("ASSET", asset.name, len(raw), raw[:32].hex())
+                try:
+                    import struct
+                    import zlib
+                    payload = zlib.decompress(raw[32:])
+                    count, columns = struct.unpack_from("<HH", payload)
+                    ends = struct.unpack_from("<%dI" % min(count, 6), payload, 4)
+                    start = 4 + 4 * count
+                    print("ASSET payload", len(payload), count, columns, ends, payload[:16].hex(),
+                          payload[start:start + 48].hex())
+                except Exception as error:  # noqa: BLE001
+                    print("ASSET decode failed", error)
             sources = [p for p in work.rglob("*.c")
                        if "build" not in p.relative_to(work).parts and ".pdx" not in str(p)]
             for source in sorted(sources):
