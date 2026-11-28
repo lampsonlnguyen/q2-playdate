@@ -609,7 +609,10 @@ static int run(Native *n, uint32_t pc)
         uint32_t at = reg(n, UC_ARM_REG_PC) & ~1u;
         if (n->error[0])
             return -1;
-        if (err == UC_ERR_FETCH_UNMAPPED || err == UC_ERR_OK) {
+        /* A fetch from the trap ranges stops emulation. Unicorn reports it
+         * as UC_ERR_FETCH_UNMAPPED on most hosts but as UC_ERR_MAP on
+         * MIPS, so the PC decides. */
+        if (err == UC_ERR_FETCH_UNMAPPED || err == UC_ERR_MAP || err == UC_ERR_OK) {
             if (at == NATIVE_RETURN)
                 return 0;
             if (at >= NATIVE_FUNCS && at < NATIVE_FUNCS + 2u * NATIVE_FUNC_COUNT) {
