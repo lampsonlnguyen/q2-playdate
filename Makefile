@@ -40,6 +40,9 @@ Q2_RT := $(abspath $(BUILD)/q2-rt)
 Q2_CC := $(abspath $(BUILD)/q2-cc)
 CC := $(Q2_CC)
 Q2_DEPS := $(CC) $(Q2_RT)/q2_crt.o $(Q2_RT)/libatomic.a
+# 64-bit file offsets and directory cookies (readdir64): 32-bit readdir
+# stops early on filesystems with 64-bit cookies.
+Q2_CPPFLAGS := -D_FILE_OFFSET_BITS=64
 UNICORN_CMAKE_FLAGS += -DCMAKE_AR=$(shell command -v llvm-ar) -DCMAKE_RANLIB=$(shell command -v llvm-ranlib) \
 	-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY
 export AR := llvm-ar
@@ -93,7 +96,7 @@ NATIVE_HEADERS := src/native.h src/native_api.h src/native_table.h
 
 $(BUILD)/q2-playdate: src/runner.c src/card.c src/card.h src/bundle.h src/file.c src/file.h src/image.c src/image.h src/system_font.c src/picker.c src/picker.h src/runtime.c src/runtime.h src/itch.c src/itch.h $(NATIVE_SOURCES) $(NATIVE_HEADERS) build/json_lua.h Makefile $(LUA_DIR)/.pinned $(TINYALSA_DIR)/.pinned $(MINIMP3_DIR)/.pinned $(UNICORN_BUILD)/.built $(Q2_DEPS)
 	mkdir -p $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -DQ2_BUILD_ID='"$(BUILD_ID)"' -Ibuild -I$(LUA_DIR) -I$(TINYALSA_DIR)/include -I$(UNICORN_SRC)/include -I$(MINIMP3_DIR) $(LDFLAGS) -o $@ src/runner.c src/card.c src/file.c src/image.c src/system_font.c src/picker.c src/runtime.c src/itch.c $(NATIVE_SOURCES) $(TINYALSA_SOURCES) $(LUA_SOURCES) \
+	$(CC) $(CPPFLAGS) $(Q2_CPPFLAGS) $(CFLAGS) -DQ2_BUILD_ID='"$(BUILD_ID)"' -Ibuild -I$(LUA_DIR) -I$(TINYALSA_DIR)/include -I$(UNICORN_SRC)/include -I$(MINIMP3_DIR) $(LDFLAGS) -o $@ src/runner.c src/card.c src/file.c src/image.c src/system_font.c src/picker.c src/runtime.c src/itch.c $(NATIVE_SOURCES) $(TINYALSA_SOURCES) $(LUA_SOURCES) \
 		-Wl,--start-group $(UNICORN_LIBS) -Wl,--end-group -lm -lz -pthread $(UNICORN_EXTRA_LIBS)
 
 build/luac: Makefile $(LUA_DIR)/.pinned
