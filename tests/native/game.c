@@ -18,6 +18,7 @@ static void *ball, *wall;
 static void *menu_item;
 static int menu_hits;
 static void *canvas;
+static void *tiles, *tilemap;
 
 void *memset(void *dst, int value, unsigned n)
 {
@@ -140,6 +141,20 @@ static void check_graphics(void)
     g->popContext();
     CHECK(g->getBitmapPixel(canvas, 5, 5) == 1 && g->getBitmapPixel(canvas, 1, 1) == 0, "draw into bitmap");
     CHECK(g->getFontHeight(0) > 8, "system font height");
+    const char *err = 0;
+    void *checker = g->loadBitmap("images/checker.png", &err);
+    CHECK(checker && err == 0, "loadBitmap from a .pdi");
+    CHECK(g->getBitmapPixel(checker, 0, 0) == 1 && g->getBitmapPixel(checker, 1, 0) == 0, "pdi pixels");
+    tiles = g->loadBitmapTable("tiles", &err);
+    int count = 0, columns = 0;
+    g->getBitmapTableInfo(tiles, &count, &columns);
+    CHECK(tiles && count == 2, "loadBitmapTable from a .pdt");
+    tilemap = g->tilemap->newTilemap();
+    g->tilemap->setImageTable(tilemap, tiles);
+    g->tilemap->setSize(tilemap, 4, 2);
+    g->tilemap->setTileAtPosition(tilemap, 1, 1, 1);
+    void *font = g->loadFont("/System/Fonts/Asheville-Sans-14-Bold.pft", &err);
+    CHECK(font != 0, "system fonts load");
     CHECK(g->getTextWidth(0, "Hi", 2, 0, 0) > 8, "text width");
 }
 
@@ -189,6 +204,7 @@ static int update(void *userdata)
     pd->sprite->updateAndDrawSprites();
     g->drawBitmap(canvas, 300, 10, 0);
     g->fillRect(0, 200, 400, 40, 0);
+    g->tilemap->drawAtPoint(tilemap, 200.0f, 100.0f);
     char *text = 0;
     pd->system->formatString(&text, "Frame %d", frame);
     g->drawText(text, 64, 0, 10, 10);
@@ -197,6 +213,8 @@ static int update(void *userdata)
         u8 *fb = g->getFrame();
         CHECK(pixel(fb, 1, 1) == 1 && pixel(fb, 5, 210) == 0, "frame buffer pixels");
         CHECK(pixel(fb, 300, 10) == 0 && pixel(fb, 306, 16) == 1, "bitmap drawn to screen");
+        CHECK(pixel(fb, 209, 109) == 0 && pixel(fb, 201, 101) == 1 && pixel(fb, 220, 109) == 1,
+              "tilemap drawn");
         CHECK(pixel(fb, 137, 120) == 0 && pixel(fb, 143, 113) == 0 && pixel(fb, 150, 120) == 1,
               "sprites drawn");
     }

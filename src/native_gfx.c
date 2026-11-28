@@ -217,8 +217,9 @@ static Bitmap *load_bitmap(const char *path, uint32_t outerr)
 {
     char name[512];
     Image *img = NULL;
+    char full[1200];
     asset_name(path, name, sizeof name);
-    if (image_load_file(name, &img) != 0) {
+    if (image_resolve_path(name, ".pdi", full, sizeof full) != 0 || image_load_file(full, &img) != 0) {
         char message[600];
         snprintf(message, sizeof message, "could not load image %s", path ? path : "");
         set_out_error(outerr, message);
@@ -1286,8 +1287,9 @@ static Table *load_table(const char *path, uint32_t outerr)
 {
     char name[512];
     Imagetable *it = NULL;
+    char full[1200];
     asset_name(path, name, sizeof name);
-    if (imagetable_load_file(name, &it) != 0) {
+    if (image_resolve_path(name, ".pdt", full, sizeof full) != 0 || imagetable_load_file(full, &it) != 0) {
         char message[600];
         snprintf(message, sizeof message, "could not load image table %s", path ? path : "");
         set_out_error(outerr, message);

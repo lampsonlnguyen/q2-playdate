@@ -44,6 +44,14 @@ def build(work):
     (bundle / "pdxinfo").write_text("name=Native Test\nauthor=q2-playdate\n"
                                     "bundleID=org.q2pod.nativetest\nversion=1.0\npdxversion=20700\n")
     subprocess.run([sys.executable, str(ROOT / "tools/pdex_pack.py"), str(elf), str(bundle)], check=True)
+    # Assets: an 8x8 image table of two cells (white, then black), and a
+    # 4x4 checker image, in the formats pdc writes.
+    sys.path.insert(0, str(ROOT / "tests"))
+    from image_check import pad4, pdi_file, pdi_payload, pdt_file
+    (bundle / "tiles.pdt").write_bytes(pdt_file(8, 8, [pad4(pdi_payload(8, 8, [0xff] * 8)),
+                                                       pad4(pdi_payload(8, 8, [0x00] * 8))]))
+    (bundle / "images").mkdir()
+    (bundle / "images/checker.pdi").write_bytes(pdi_file(4, 4, [0xa0, 0x50, 0xa0, 0x50]))
     return bundle
 
 

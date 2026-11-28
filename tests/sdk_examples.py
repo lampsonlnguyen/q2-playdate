@@ -41,7 +41,9 @@ def main():
             continue
         bundle = bundles[0]
         if os.environ.get("Q2_PRINT_SOURCES"):
-            for source in sorted((work / "src").glob("*.[ch]")):
+            print("FILES", name, sorted(str(p.relative_to(bundle)) for p in bundle.rglob("*")))
+            sources = [p for p in work.rglob("*.c") if "build" not in p.parts and ".pdx" not in str(p)]
+            for source in sorted(sources):
                 print("SOURCE", name, source.name)
                 print(source.read_text(errors="replace"))
         if (bundle / "main.pdz").exists():
