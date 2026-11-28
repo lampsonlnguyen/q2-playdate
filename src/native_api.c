@@ -1068,6 +1068,9 @@ int native_game_update(void)
         return -1;
     if (G.paused)
         return 0;
+    native_sound_callbacks();
+    if (check() != 0)
+        return -1;
     native_gfx_begin_frame();
     uint64_t args[1] = {G.update_userdata};
     uint64_t changed = native_invoke(nat, G.update, "p", args, 'i', NULL);

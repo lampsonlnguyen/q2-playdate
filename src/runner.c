@@ -500,6 +500,10 @@ static int run_native_headless(const char *bundle)
             return EXIT_FAILURE;
         }
         shown += result;
+        /* Advance the sound clock by one 30 fps frame. */
+        static int32_t mix[1600 * 2];
+        memset(mix, 0, sizeof mix);
+        native_sound_mix(mix, 1600);
     }
     const char *out = getenv("Q2_FRAME_OUT");
     if (out) {

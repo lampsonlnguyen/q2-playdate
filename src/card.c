@@ -1464,6 +1464,7 @@ static int run_library(int fd, Display *display)
                 report_run(frames, work, peak);
                 native_game_close();
             } else {
+                runtime_tick();
                 native_game_frame(frame);
                 display_frame(display, frame, 1);
                 int64_t elapsed = now_ms() - start;
@@ -1672,9 +1673,11 @@ static int run_library(int fd, Display *display)
                 fclose(log);
             }
             if (bundle_is_native(path)) {
+                runtime_set_mixer(native_sound_mix, native_sound_active);
                 if (native_game_open(path, error, sizeof error) != 0)
                     card_log("Launch", error);
             } else {
+                runtime_set_mixer(NULL, NULL);
                 lua = bundle_open(path, card_lua_init, error, sizeof error);
                 if (!lua)
                     card_log("Launch", error);

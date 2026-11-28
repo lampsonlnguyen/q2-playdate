@@ -72,6 +72,38 @@ static int response(void *sprite, void *other)
     return 0; /* slide */
 }
 
+static int sound_finished;
+static void *synth, *player, *sample;
+
+static void finished(void *source, void *userdata)
+{
+    if (source == player && userdata == (void *)0x77)
+        sound_finished++;
+}
+
+static void check_sound(void)
+{
+    const struct playdate_sound *snd = pd->sound;
+    synth = snd->synth->newSynth();
+    snd->synth->setWaveform(synth, 2);
+    snd->synth->setReleaseTime(synth, 0.02f);
+    snd->synth->playMIDINote(synth, 69.0f, 0.5f, 0.05f, 0);
+    CHECK(snd->synth->isPlaying(synth), "synth plays");
+    /* 0.1 s of 16-bit mono at 22050 Hz */
+    short *pcm = pd->system->realloc(0, 2205 * 2);
+    for (int i = 0; i < 2205; i++)
+        pcm[i] = (short)((i % 50) * 500);
+    sample = snd->sample->newSampleFromData(pcm, 2, 22050, 2205 * 2, 0);
+    CHECK(sample != 0, "sample from data");
+    float length = snd->sample->getLength(sample);
+    CHECK(length > 0.099f && length < 0.101f, "sample length");
+    player = snd->sampleplayer->newPlayer();
+    snd->sampleplayer->setSample(player, sample);
+    snd->sampleplayer->setFinishCallback(player, (unsigned)finished, (void *)0x77);
+    CHECK(snd->sampleplayer->play(player, 1, 1.0f) == 1, "sampleplayer play");
+    CHECK(snd->sampleplayer->isPlaying(player), "sampleplayer playing");
+}
+
 static int pixel(const u8 *frame_buffer, int x, int y)
 {
     return (frame_buffer[y * 52 + x / 8] >> (7 - x % 8)) & 1;
@@ -173,6 +205,12 @@ static int update(void *userdata)
         CHECK(button_events == 1 && (current & 32), "button callback and state");
         pd->system->logToConsole("done %d %s %f", frame, "frames", 0.5);
     }
+    if (frame == 5) {
+        CHECK(!pd->sound->synth->isPlaying(synth), "synth note ended");
+        CHECK(!pd->sound->sampleplayer->isPlaying(player) && sound_finished == 1,
+              "sample finished and called back");
+        pd->system->logToConsole("sound done");
+    }
     frame++;
     return 1;
 }
@@ -197,6 +235,7 @@ int eventHandler(struct PlaydateAPI *api, int event, u32 arg)
     check_files();
     check_graphics();
     check_sprites();
+    check_sound();
     menu_item = pd->system->addMenuItem("Test item", (unsigned)menu_cb, (void *)0x55);
     CHECK(menu_item != 0, "addMenuItem");
     pd->system->setButtonCallback((unsigned)button_cb, (void *)0x1234, 5);

@@ -68,10 +68,25 @@ void runtime_configure(const char *bundle)
              name ? name + 1 : bundle);
 }
 
+/* Native games mix their own sound (native_sound.c) through this hook. */
+static void (*mixer)(int32_t *mix, unsigned frames);
+static int (*mixer_active)(void);
+static struct timespec last_tick;
+
+void runtime_set_mixer(void (*mix)(int32_t *, unsigned), int (*active)(void))
+{
+    mixer = mix;
+    mixer_active = active;
+    last_tick.tv_sec = 0;
+}
+
+enum { MAX_TICK = 4096 };
+
 void runtime_tick(void)
 {
     game_ms += 33;
-    if (jack_enabled && remaining && !attempted) {
+    int wanted = remaining || (mixer_active && mixer_active());
+    if (jack_enabled && wanted && !attempted) {
         const struct pcm_config config = {
             .channels = 2, .rate = RATE, .period_size = 1024, .period_count = 4,
             .format = PCM_FORMAT_S16_LE
@@ -87,11 +102,43 @@ void runtime_tick(void)
             dac(0xc0044d1fu, 0);
         }
     }
-    if (!output)
+    unsigned count = TICK_SAMPLES;
+    if (mixer) {
+        /* Mix as much as the frame took, so audio keeps pace with any
+         * refresh rate; with a device, top its buffer up instead. */
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        if (last_tick.tv_sec) {
+            double elapsed = (double)(now.tv_sec - last_tick.tv_sec) +
+                             (now.tv_nsec - last_tick.tv_nsec) / 1e9;
+            count = elapsed > 0 ? (unsigned)(elapsed * RATE) : 0;
+        }
+        last_tick = now;
+        if (output) {
+            unsigned int avail = 0;
+            struct timespec stamp;
+            if (pcm_get_htimestamp(output, &avail, &stamp) == 0)
+                count = avail;
+        }
+        if (count > MAX_TICK)
+            count = MAX_TICK;
+    }
+    if (!output) {
+        /* No device (or headless): still advance the mix so sounds end. */
+        if (mixer && count) {
+            static int32_t scratch[MAX_TICK * 2];
+            memset(scratch, 0, sizeof(int32_t) * 2 * count);
+            mixer(scratch, count);
+        }
         return;
-    int16_t samples[TICK_SAMPLES][2];
-    for (unsigned i = 0; i < TICK_SAMPLES; ++i) {
-        int16_t value = 0;
+    }
+    static int32_t mix[MAX_TICK][2];
+    static int16_t samples[MAX_TICK][2];
+    memset(mix, 0, sizeof mix[0] * count);
+    if (mixer)
+        mixer(&mix[0][0], count);
+    for (unsigned i = 0; i < count; ++i) {
+        int32_t value = 0;
         if (remaining) {
             value = phase < 0.5 ? amplitude : -amplitude;
             phase += step;
@@ -99,10 +146,15 @@ void runtime_tick(void)
                 phase -= 1;
             remaining--;
         }
-        samples[i][0] = samples[i][1] = value;
+        for (int c = 0; c < 2; c++) {
+            int32_t v = mix[i][c] + value;
+            samples[i][c] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+        }
     }
-    int written = pcm_writei(output, samples, TICK_SAMPLES);
-    (void)written;
+    if (count) {
+        int written = pcm_writei(output, samples, count);
+        (void)written;
+    }
 }
 
 static int play_note(lua_State *lua)

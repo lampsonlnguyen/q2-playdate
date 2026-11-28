@@ -63,6 +63,7 @@ def main():
         sys.stdout.write(result.stderr if result.returncode else "")
         assert result.returncode == 0, result
         assert "done 3 frames 0.500000" in result.stderr, result.stderr
+        assert "sound done" in result.stderr, result.stderr
         assert "Ran native game (6 frames, 6 displayed)" in result.stdout, result.stdout
         saved = work / "card/saves/game-NativeTest.pdx/save/test.txt"
         assert saved.read_text() == "hello", "file written to the saves folder"

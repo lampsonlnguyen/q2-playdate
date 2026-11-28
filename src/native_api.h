@@ -57,9 +57,14 @@ void native_tilemap_draw(uint32_t tilemap, float x, float y);
 void native_sprite_start(void);
 void native_sprite_stop(void);
 
-/* Sound (native_sound.c) */
+/* Sound (native_sound.c). The mixer runs at 48 kHz on the game thread:
+ * native_sound_mix adds `frames` stereo frames into mix; callbacks raised
+ * while mixing are delivered by native_sound_callbacks. */
 void native_sound_start(void);
 void native_sound_stop(void);
+void native_sound_mix(int32_t *mix, unsigned frames);
+int native_sound_active(void);
+void native_sound_callbacks(void);
 
 /* --- for card.c and runner.c ----------------------------------------- */
 /* Load and initialise a native game. Returns 0, or -1 with error set. */

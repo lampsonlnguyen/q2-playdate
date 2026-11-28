@@ -5,10 +5,12 @@
 # glibc 2.28, with q2_crt.o as the entry point and q2-playdate's own
 # libatomic.a, since Debian's start files are legacy NaN and the Q2 has no
 # libatomic. Used as CC for everything in the Q2 build, Unicorn included.
+# -G0: no $gp-relative small data (glibc enters main with its own $gp).
+# _IO_stdin_used is exported because glibc looks it up in the program.
 sysroot='@SYSROOT@'
 rt='@RT@'
 set -- --target=mipsel-linux-gnu "--sysroot=$sysroot" -march=mips32r2 -mabi=32 \
-    -mfp64 -mnan=2008 -mabs=2008 -Qunused-arguments "$@"
+    -mfp64 -mnan=2008 -mabs=2008 -G0 -Qunused-arguments "$@"
 link=1
 for arg; do
     case $arg in -c|-E|-S|-M|-MM|--version|-dumpmachine|-dumpversion|-print-*) link=0 ;; esac
@@ -17,5 +19,6 @@ done
 exec clang "$@" -fuse-ld=lld -nostdlib -Wl,-e,__start \
     -Wl,--dynamic-linker=/lib/ld-linux-mipsn8.so.1 -Wl,-z,noexecstack \
     -Wl,--hash-style=sysv -Wl,--image-base=0x400000 -Wl,--build-id=none \
+    -Wl,--export-dynamic-symbol=_IO_stdin_used \
     "$rt/q2_crt.o" -L"$rt" -L"$sysroot/lib" -latomic -lm -lpthread -ldl -lrt -lc -lgcc_s \
     "$sysroot/lib/ld-linux-mipsn8.so.1"

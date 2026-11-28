@@ -74,9 +74,10 @@ jobs:
       - name: Build the Q2 sysroot from firmware V1.36
         if: steps.sysroot.outputs.cache-hit != 'true'
         run: |
+          # Stock firmware V1.36, as committed to q2-diamond-crush (881c9dd).
           curl -fLsS --retry 3 -o "$RUNNER_TEMP/fw.zip" \
-            'https://raw.githubusercontent.com/lampsonlnguyen/q2-diamond-crush/main/fw/Q2%20Firmware%20V1.36.zip'
-          sha256sum "$RUNNER_TEMP/fw.zip"
+            'https://raw.githubusercontent.com/lampsonlnguyen/q2-diamond-crush/881c9ddb1761947760bfd00b6e7bf3bc7c86f5af/fw/Q2%20Firmware%20V1.36.zip'
+          echo "4e298cab6c12d86cfc55565645f7e3ae11d3fb44677a93ca13991e7184ecec4e  $RUNNER_TEMP/fw.zip" | sha256sum -c -
           sh tools/q2-sysroot.sh "$RUNNER_TEMP/fw.zip" "$Q2_SYSROOT"
       - name: Q2 compiler wrapper and runtime
         run: make q2-toolchain BUILD=build/q2

@@ -59,6 +59,8 @@ def main():
         if unimplemented:
             detail += " | unimplemented: " + ", ".join(unimplemented)
         if run.returncode != 0:
+            pdex = (bundle / "pdex.bin").read_bytes()
+            print(name, "pdex.bin", len(pdex), "bytes; header:", pdex[:64].hex())
             rows.append((name, "error", detail))
             failed.append(name)
         else:

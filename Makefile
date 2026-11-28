@@ -13,6 +13,9 @@ LUA_DIR := build/lua54
 LUA_REV := c47f7fe1f14b1c424b0835e6c4fb2df892f358e4
 LUA_SOURCES = $(filter-out $(addprefix $(LUA_DIR)/,lua.c luac.c linit.c loadlib.c loslib.c liolib.c),$(wildcard $(LUA_DIR)/*.c))
 
+MINIMP3_DIR := build/minimp3
+MINIMP3_REV := 48e3a085f0e1a99446b34614e1e7f17f09dc2e82
+
 TINYALSA_DIR := build/tinyalsa
 TINYALSA_REV := a7cd26a17fe2add2ff38d2f281ed0b919187a068
 TINYALSA_SOURCES := $(addprefix $(TINYALSA_DIR)/src/,pcm.c pcm_hw.c limits.c snd_card_plugin.c)
@@ -74,6 +77,12 @@ $(TINYALSA_DIR)/.pinned:
 	git -C $(TINYALSA_DIR) checkout --detach $(TINYALSA_REV)
 	touch $@
 
+$(MINIMP3_DIR)/.pinned:
+	mkdir -p build
+	git clone --no-checkout https://github.com/lieff/minimp3.git $(MINIMP3_DIR)
+	git -C $(MINIMP3_DIR) checkout --detach $(MINIMP3_REV)
+	touch $@
+
 build/json_lua.h: src/json.lua tools/embed_lua.py
 	mkdir -p build
 	python3 tools/embed_lua.py src/json.lua json_lua $@
@@ -81,9 +90,9 @@ build/json_lua.h: src/json.lua tools/embed_lua.py
 NATIVE_SOURCES := src/native.c src/native_table.c src/native_api.c src/native_gfx.c src/native_sprite.c src/native_sound.c
 NATIVE_HEADERS := src/native.h src/native_api.h src/native_table.h
 
-$(BUILD)/q2-playdate: src/runner.c src/card.c src/card.h src/bundle.h src/file.c src/file.h src/image.c src/image.h src/system_font.c src/picker.c src/picker.h src/runtime.c src/runtime.h src/itch.c src/itch.h $(NATIVE_SOURCES) $(NATIVE_HEADERS) build/json_lua.h Makefile $(LUA_DIR)/.pinned $(TINYALSA_DIR)/.pinned $(UNICORN_BUILD)/.built $(Q2_DEPS)
+$(BUILD)/q2-playdate: src/runner.c src/card.c src/card.h src/bundle.h src/file.c src/file.h src/image.c src/image.h src/system_font.c src/picker.c src/picker.h src/runtime.c src/runtime.h src/itch.c src/itch.h $(NATIVE_SOURCES) $(NATIVE_HEADERS) build/json_lua.h Makefile $(LUA_DIR)/.pinned $(TINYALSA_DIR)/.pinned $(MINIMP3_DIR)/.pinned $(UNICORN_BUILD)/.built $(Q2_DEPS)
 	mkdir -p $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -DQ2_BUILD_ID='"$(BUILD_ID)"' -Ibuild -I$(LUA_DIR) -I$(TINYALSA_DIR)/include -I$(UNICORN_SRC)/include $(LDFLAGS) -o $@ src/runner.c src/card.c src/file.c src/image.c src/system_font.c src/picker.c src/runtime.c src/itch.c $(NATIVE_SOURCES) $(TINYALSA_SOURCES) $(LUA_SOURCES) \
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DQ2_BUILD_ID='"$(BUILD_ID)"' -Ibuild -I$(LUA_DIR) -I$(TINYALSA_DIR)/include -I$(UNICORN_SRC)/include -I$(MINIMP3_DIR) $(LDFLAGS) -o $@ src/runner.c src/card.c src/file.c src/image.c src/system_font.c src/picker.c src/runtime.c src/itch.c $(NATIVE_SOURCES) $(TINYALSA_SOURCES) $(LUA_SOURCES) \
 		-Wl,--start-group $(UNICORN_LIBS) -Wl,--end-group -lm -lz -pthread $(UNICORN_EXTRA_LIBS)
 
 build/luac: Makefile $(LUA_DIR)/.pinned
