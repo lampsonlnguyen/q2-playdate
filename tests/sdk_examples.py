@@ -68,8 +68,12 @@ def main():
         if frame.exists():
             try:
                 from PIL import Image
-                Image.open(frame).convert("L").save(frame.with_suffix(".png"))
+                Image.open(frame).convert("1").save(frame.with_suffix(".png"), optimize=True)
                 frame.unlink()
+                # Also in the log, for runs whose artifacts cannot be fetched.
+                import base64
+                print("FRAME", name.replace(" ", "_"),
+                      base64.b64encode(frame.with_suffix(".png").read_bytes()).decode())
             except ImportError:
                 pass
     report = ["| Example | Result | Notes |", "|---|---|---|"]
