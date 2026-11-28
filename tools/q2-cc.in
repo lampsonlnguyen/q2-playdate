@@ -16,7 +16,7 @@ for arg; do
     case $arg in -c|-E|-S|-M|-MM|--version|-dumpmachine|-dumpversion|-print-*) link=0 ;; esac
 done
 [ $link = 0 ] && exec clang "$@"
-exec clang "$@" -fuse-ld=lld -nostdlib -Wl,-e,__start \
+exec clang "$@" -fuse-ld=lld -no-pie -nostdlib -Wl,-e,__start \
     -Wl,--dynamic-linker=/lib/ld-linux-mipsn8.so.1 -Wl,-z,noexecstack \
     -Wl,--hash-style=sysv -Wl,--image-base=0x400000 -Wl,--build-id=none \
     -Wl,--export-dynamic-symbol=_IO_stdin_used \
