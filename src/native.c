@@ -847,6 +847,10 @@ Native *native_open(const char *bundle, char *error, size_t error_size)
     uc_err err = uc_open(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS, &n->uc);
     if (err == UC_ERR_OK)
         err = uc_ctl_set_cpu_model(n->uc, UC_CPU_ARM_CORTEX_M7);
+    /* The translated-code cache: 16 MB is plenty for a game and leaves
+     * the Q2's 128 MB room (Unicorn's default on 64-bit hosts is 1 GB). */
+    if (err == UC_ERR_OK)
+        err = uc_ctl_set_tcg_buffer_size(n->uc, 16u << 20);
     if (err == UC_ERR_OK)
         err = uc_mem_map_ptr(n->uc, NATIVE_CODE_PAGE, n->code_size, UC_PROT_ALL, n->code);
     if (err == UC_ERR_OK)

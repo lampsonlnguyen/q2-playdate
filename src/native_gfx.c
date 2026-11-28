@@ -1362,6 +1362,13 @@ static void g_load_font(NativeCall *c)
     uint8_t *payload = NULL;
     size_t size = 0;
     snprintf(name, sizeof name, "%s", arg_s(c, 0) ? arg_s(c, 0) : "");
+    /* The Playdate's own fonts (/System/Fonts/...) are not on the Q2:
+     * stand in the built-in system font for all of them. */
+    if (!strncmp(name, "/System/Fonts/", 14)) {
+        set_out_error(arg_p(c, 1), NULL);
+        ret_u(c, font_new(system_font, system_font_size, NULL));
+        return;
+    }
     char *dot = strrchr(name, '.');
     if (dot && (!strcmp(dot, ".fnt") || !strcmp(dot, ".pft")))
         *dot = '\0';

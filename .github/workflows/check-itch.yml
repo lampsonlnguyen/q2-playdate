@@ -80,7 +80,13 @@ jobs:
           echo "4e298cab6c12d86cfc55565645f7e3ae11d3fb44677a93ca13991e7184ecec4e  $RUNNER_TEMP/fw.zip" | sha256sum -c -
           sh tools/q2-sysroot.sh "$RUNNER_TEMP/fw.zip" "$Q2_SYSROOT"
       - name: Q2 compiler wrapper and runtime
-        run: make q2-toolchain BUILD=build/q2
+        run: |
+          make q2-toolchain BUILD=build/q2
+          ls -la "$Q2_SYSROOT/lib"
+          printf '#include <stdio.h>\n#include <sys/stat.h>\nint main(void){struct stat s; printf("hi %d\\n", stat("/", &s)); return 0;}\n' > "$RUNNER_TEMP/hello.c"
+          sh -x build/q2/q2-cc -v "$RUNNER_TEMP/hello.c" -o "$RUNNER_TEMP/hello"
+          llvm-readelf -h -d "$RUNNER_TEMP/hello" | grep -E 'Flags|NEEDED|interpreter'
+          qemu-mipsel -L "$Q2_SYSROOT" "$RUNNER_TEMP/hello"
       - name: Cross-compile zlib for the Q2
         run: |
           archive="$RUNNER_TEMP/zlib.tar.gz"
