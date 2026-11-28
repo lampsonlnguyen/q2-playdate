@@ -1502,6 +1502,11 @@ static int run_library(int fd, Display *display)
         }
         int playing = lua || native_game_running();
         if (!playing || menu) {
+            char labels[3][32];
+            int items = menu && native_game_running() ? native_game_menu_count() : 0;
+            for (int i = 0; i < items && i < 3; i++)
+                native_game_menu_label(i, labels[i], sizeof labels[i]);
+            picker_set_game_menu(labels, items);
             picker_draw(&picker, menu_frame, error, menu);
             display_frame(display, menu_frame, 0);
         }
@@ -1613,7 +1618,13 @@ static int run_library(int fd, Display *display)
                 int dx = x - touch_start;
                 touch_start = -1;
                 int logical_y = (y - GAME_TOP) * 5 / 4;
-                if (menu) {
+                int game_items = native_game_running() ? native_game_menu_count() : 0;
+                if (menu && game_items && x * 5 / 4 >= 210 && logical_y >= 64 && logical_y < 64 + 40 * game_items) {
+                    /* A game's own System-menu item: run it and resume. */
+                    menu = 0;
+                    native_game_pause(0);
+                    native_game_menu_select((logical_y - 64) / 40);
+                } else if (menu) {
                     if (logical_y >= 64 && logical_y < 100) {
                         menu = 0;
                         native_game_pause(0);

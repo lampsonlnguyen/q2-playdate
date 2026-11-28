@@ -8,6 +8,16 @@
 #include <string.h>
 #include <sys/stat.h>
 
+static char game_menu[3][32];
+static int game_menu_count;
+
+void picker_set_game_menu(char labels[][32], int count)
+{
+    game_menu_count = count < 0 ? 0 : count > 3 ? 3 : count;
+    for (int i = 0; i < game_menu_count; i++)
+        snprintf(game_menu[i], sizeof game_menu[i], "%s", labels[i]);
+}
+
 static int compare_names(const void *a, const void *b)
 {
     return strcmp(a, b);
@@ -101,9 +111,12 @@ void picker_draw(const Picker *picker, uint8_t frame[PICKER_HEIGHT][PICKER_WIDTH
     }
 
     if (menu) {
-        picker_label(frame, 120, 75, "RESUME", 22, 1);
-        picker_label(frame, 120, 115, "GAME LIBRARY", 22, 1);
-        picker_label(frame, 120, 155, "EXIT TO Q2 POD", 22, 1);
+        int x = game_menu_count ? 24 : 120;
+        picker_label(frame, x, 75, "RESUME", 22, 1);
+        picker_label(frame, x, 115, "GAME LIBRARY", 22, 1);
+        picker_label(frame, x, 155, "EXIT TO Q2 POD", 22, 1);
+        for (int i = 0; i < game_menu_count; i++)
+            picker_label(frame, 216, 75 + 40 * i, game_menu[i], 22, 1);
         picker_label(frame, 16, 216, "CENTRE LIBRARY  BACK RESUME", 46, 1);
         return;
     }
