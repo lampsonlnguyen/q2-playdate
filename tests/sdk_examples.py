@@ -42,6 +42,8 @@ def main():
         bundle = bundles[0]
         if os.environ.get("Q2_PRINT_SOURCES"):
             print("FILES", name, sorted(str(p.relative_to(bundle)) for p in bundle.rglob("*")))
+            for asset in sorted(bundle.rglob("*.pdt"))[:2]:
+                print("ASSET", asset.name, asset.stat().st_size, asset.read_bytes()[:64].hex())
             sources = [p for p in work.rglob("*.c")
                        if "build" not in p.relative_to(work).parts and ".pdx" not in str(p)]
             for source in sorted(sources):

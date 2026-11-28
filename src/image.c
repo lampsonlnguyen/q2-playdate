@@ -226,9 +226,26 @@ static int load_payload(const char *path, const char *magic,
         free(data);
         return -1;
     }
-    if (read_le32(data + 12) != 0x80000000u) {
+    uint32_t flags = read_le32(data + 12);
+    if (flags & 0x40000000u) {          /* encrypted */
         free(data);
         return -1;
+    }
+    if (!(flags & 0x80000000u)) {
+        /* Stored uncompressed: the payload follows the 16-byte header and
+         * carries its own sizes. */
+        size_t length = size - 16;
+        uint8_t *payload = malloc(length);
+        if (!payload) {
+            free(data);
+            return -1;
+        }
+        memcpy(payload, data + 16, length);
+        free(data);
+        *width = *height = *count = 0;
+        *payload_out = payload;
+        *payload_len = length;
+        return 0;
     }
     uint32_t expected = read_le32(data + 16);
     *width = (int)read_le32(data + 20);
