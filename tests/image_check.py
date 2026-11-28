@@ -22,7 +22,8 @@ def pad4(data):
 def pdi_payload(width, height, rows, mask=None, xoff=0, yoff=0):
     rowbytes = (width + 7) // 8
     flags = 7 if mask is not None else 4
-    header = struct.pack("<HHHHHHHH", width, height, rowbytes, 0, xoff, yoff, 0, flags)
+    # width, height, rowbytes, margins left/right/top/bottom, flags
+    header = struct.pack("<HHHHHHHH", width, height, rowbytes, xoff, 0, yoff, 0, flags)
     bitmap = bytes(rows)
     payload = header + bitmap
     if mask is not None:

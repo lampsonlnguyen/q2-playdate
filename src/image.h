@@ -5,8 +5,8 @@
  * ("Playdate IMG" / "Playdate IMT"), u32 LE 0x80000000, u32 LE decompressed
  * payload length, u32 LE width, u32 LE height, u32 LE count (0 for PDI,
  * cell count for PDT), then a zlib stream. The payload starts with a
- * 16-byte header: u16 width, u16 height, u16 rowbytes, u16 0, u16 xoff,
- * u16 yoff, u16 0, u16 flags; then the MSB-first 1-bit bitmap
+ * 16-byte header: u16 width, u16 height, u16 rowbytes, then the margins
+ * trimmed off the stored bitmap (u16 left, right, top, bottom), u16 flags; then the MSB-first 1-bit bitmap
  * (height*rowbytes bytes, 1=white), then a mask of the same size only when
  * flags==7 (mask bit 1=opaque). A PDT payload is u16 count, u16 columns
  * (ignored), then `count` u32 LE cumulative end offsets into the cell

@@ -100,16 +100,24 @@ static int decode_cell(const uint8_t *payload, size_t length,
 {
     if (length < 16)
         return -1;
+    /* Header: width, height, rowbytes, then the trimmed margins (left,
+     * right, top, bottom) around the stored bitmap, then flags. */
     int w = read_le16(payload);
     int h = read_le16(payload + 2);
     int rb = read_le16(payload + 4);
-    int xoff = read_le16(payload + 8);
-    int yoff = read_le16(payload + 10);
+    int left = read_le16(payload + 6);
+    int right = read_le16(payload + 8);
+    int top = read_le16(payload + 10);
+    int bottom = read_le16(payload + 12);
     int flags = read_le16(payload + 14);
-    if (w == 0 && h == 0) {
-        /* A fully transparent cell: pdc trims it to 0x0 (the remaining
-         * header fields carry the original cell size). It draws nothing;
-         * keep the logical size from the caller. */
+    int xoff = left, yoff = top;
+    if (logical_w <= 0)
+        logical_w = w + left + right;
+    if (logical_h <= 0)
+        logical_h = h + top + bottom;
+    if (w == 0 || h == 0) {
+        /* A fully transparent cell: pdc trims it to nothing (1x0 or 0x0),
+         * keeping the original size in the margins. It draws nothing. */
         memset(out, 0, sizeof *out);
         out->width = logical_w > 0 ? logical_w : 0;
         out->height = logical_h > 0 ? logical_h : 0;
