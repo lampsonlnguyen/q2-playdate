@@ -1674,7 +1674,7 @@ static int run_library(int fd, Display *display)
             }
             if (bundle_is_native(path)) {
                 runtime_set_mixer(native_sound_mix, native_sound_active);
-                if (native_game_open(path, error, sizeof error) != 0)
+                if (bundle_open_native(path, error, sizeof error) != 0)
                     card_log("Launch", error);
             } else {
                 runtime_set_mixer(NULL, NULL);

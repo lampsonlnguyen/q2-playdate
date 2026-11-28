@@ -222,6 +222,7 @@ static Bitmap *load_bitmap(const char *path, uint32_t outerr)
     if (image_resolve_path(name, ".pdi", full, sizeof full) != 0 || image_load_file(full, &img) != 0) {
         char message[600];
         snprintf(message, sizeof message, "could not load image %s", path ? path : "");
+        fprintf(stderr, "native: %s\n", message);
         set_out_error(outerr, message);
         return NULL;
     }
@@ -1292,6 +1293,7 @@ static Table *load_table(const char *path, uint32_t outerr)
     if (image_resolve_path(name, ".pdt", full, sizeof full) != 0 || imagetable_load_file(full, &it) != 0) {
         char message[600];
         snprintf(message, sizeof message, "could not load image table %s", path ? path : "");
+        fprintf(stderr, "native: %s\n", message);
         set_out_error(outerr, message);
         return NULL;
     }
@@ -1377,6 +1379,7 @@ static void g_load_font(NativeCall *c)
     if (font_load_file(name, &payload, &size) != 0) {
         char message[600];
         snprintf(message, sizeof message, "could not load font %s", name);
+        fprintf(stderr, "native: %s\n", message);
         set_out_error(arg_p(c, 1), message);
         ret_u(c, 0);
         return;

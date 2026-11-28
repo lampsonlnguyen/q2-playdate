@@ -42,13 +42,12 @@ def main():
         bundle = bundles[0]
         if os.environ.get("Q2_PRINT_SOURCES"):
             print("FILES", name, sorted(str(p.relative_to(bundle)) for p in bundle.rglob("*")))
-            sources = [p for p in work.rglob("*.c") if "build" not in p.parts and ".pdx" not in str(p)]
+            sources = [p for p in work.rglob("*.c")
+                       if "build" not in p.relative_to(work).parts and ".pdx" not in str(p)]
             for source in sorted(sources):
                 print("SOURCE", name, source.name)
                 print(source.read_text(errors="replace"))
-        if (bundle / "main.pdz").exists():
-            rows.append((name, "skipped", "mixes Lua and C"))
-            continue
+        mixed = (bundle / "main.pdz").exists()
         frame = out / (name.replace(" ", "_") + ".pbm")
         env = dict(os.environ, Q2_CARD_ROOT=str(out / "card"), Q2_FRAMES="150", Q2_CRANK="3",
                    Q2_BUTTONS="30:32,32:0,60:2,90:0,100:32,102:0", Q2_FRAME_OUT=str(frame))
@@ -64,6 +63,9 @@ def main():
         detail = "; ".join(log[-3:])[-300:]
         if unimplemented:
             detail += " | unimplemented: " + ", ".join(unimplemented)
+        if mixed and "mixes Lua and C" in detail:
+            rows.append((name, "skipped", "mixes Lua and C"))
+            continue
         if run.returncode != 0:
             pdex = (bundle / "pdex.bin").read_bytes()
             print(name, "pdex.bin", len(pdex), "bytes; header:", pdex[:64].hex())

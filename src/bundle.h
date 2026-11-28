@@ -16,5 +16,10 @@ int bundle_image_payload(lua_State *lua, const char *name, int *is_table,
 int bundle_font_payload(lua_State *lua, const char *name,
                         uint8_t **payload, size_t *payload_len);
 
-/* 1 when the bundle is a C game (pdex.bin and no main.pdz). */
+/* 0 for a Lua game, 1 for a C game (pdex.bin, no main.pdz), 2 for a
+ * bundle with both: the native player runs it when its C code sets the
+ * update callback, and reports Lua+C games as unsupported otherwise. */
 int bundle_is_native(const char *bundle);
+/* Open a bundle in the native player (see native_api.h); for a bundle
+ * with both pdex.bin and main.pdz, failures say it mixes Lua and C. */
+int bundle_open_native(const char *bundle, char *error, size_t error_size);

@@ -1029,8 +1029,8 @@ int native_game_open(const char *bundle, char *error, size_t error_size)
         return -1;
     }
     if (!G.update) {
-        snprintf(error, error_size, "The game set no update callback "
-                 "(games that mix Lua and C are not supported yet)");
+        snprintf(error, error_size, "This game mixes Lua and C, which is not supported yet "
+                 "(its C code set no update callback)");
         native_game_close();
         return -1;
     }

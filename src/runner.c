@@ -367,7 +367,20 @@ int bundle_is_native(const char *bundle)
     if (stat(path, &info) != 0 || !S_ISREG(info.st_mode))
         return 0;
     snprintf(path, sizeof path, "%s/main.pdz", bundle);
-    return stat(path, &info) != 0;
+    return stat(path, &info) != 0 ? 1 : 2;
+}
+
+int bundle_open_native(const char *bundle, char *error, size_t error_size)
+{
+    int kind = bundle_is_native(bundle);
+    if (native_game_open(bundle, error, error_size) == 0)
+        return 0;
+    if (kind == 2 && !strstr(error, "mixes Lua and C")) {
+        char reason[256];
+        snprintf(reason, sizeof reason, "%s", error);
+        snprintf(error, error_size, "This game mixes Lua and C, which is not supported yet (%s)", reason);
+    }
+    return -1;
 }
 
 lua_State *bundle_open(const char *bundle, void (*setup)(lua_State *),
@@ -383,7 +396,7 @@ lua_State *bundle_open(const char *bundle, void (*setup)(lua_State *),
     }
     struct stat info;
     if (stat(path, &info) == 0) {
-        snprintf(error, error_size, bundle_is_native(bundle)
+        snprintf(error, error_size, bundle_is_native(bundle) == 1
                  ? "This is a C game; it runs in the native player"
                  : "This game mixes Lua and C (pdex.bin and main.pdz), which is not supported yet");
         return NULL;
@@ -470,7 +483,7 @@ lua_State *bundle_open(const char *bundle, void (*setup)(lua_State *),
 static int run_native_headless(const char *bundle)
 {
     char error[512];
-    if (native_game_open(bundle, error, sizeof error) != 0) {
+    if (bundle_open_native(bundle, error, sizeof error) != 0) {
         fprintf(stderr, "%s\n", error);
         return EXIT_FAILURE;
     }
@@ -545,6 +558,8 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
     char error[256];
+    /* C games, and games whose C side runs the game (a pdex.bin that sets
+     * the update callback, beside a main.pdz). */
     if (bundle_is_native(argv[1]))
         return run_native_headless(argv[1]);
     lua_State *lua = bundle_open(argv[1], card_lua_init, error, sizeof error);
