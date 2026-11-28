@@ -17,8 +17,50 @@ TINYALSA_DIR := build/tinyalsa
 TINYALSA_REV := a7cd26a17fe2add2ff38d2f281ed0b919187a068
 TINYALSA_SOURCES := $(addprefix $(TINYALSA_DIR)/src/,pcm.c pcm_hw.c limits.c snd_card_plugin.c)
 
+ARM_AS ?= arm-none-eabi-as
+ARM_LD ?= arm-none-eabi-ld
+UNICORN_SRC ?= build/unicorn
+UNICORN_BUILD ?= $(BUILD)/unicorn
+UNICORN_REV := 7c5db94191defc1e04a4f66f4eb1220903cba837
+UNICORN_LIBS := $(addprefix $(UNICORN_BUILD)/,libunicorn-static.a libarm-softmmu.a libunicorn-common.a)
+CMAKE ?= cmake
+JOBS ?= 4
+
+# Cross builds need libatomic for Unicorn's 64-bit atomics on 32-bit MIPS.
+UNICORN_EXTRA_LIBS ?= $(if $(filter mips%,$(shell $(CC) -dumpmachine)),-latomic,)
+
+# The Q2 build: make ... Q2_SYSROOT=/path/from/tools/q2-sysroot.sh
+# Compiles everything with clang for the X2000 (nan2008, FP64) and links
+# against the firmware's glibc (see tools/q2-cc.in).
+ifdef Q2_SYSROOT
+Q2_RT := $(abspath $(BUILD)/q2-rt)
+CC := $(abspath $(BUILD)/q2-cc)
+Q2_DEPS := $(CC) $(Q2_RT)/q2_crt.o $(Q2_RT)/libatomic.a
+UNICORN_CMAKE_FLAGS += -DCMAKE_AR=$(shell command -v llvm-ar) -DCMAKE_RANLIB=$(shell command -v llvm-ranlib) \
+	-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY
+export AR := llvm-ar
+endif
+
 .PHONY: all check card
 all: $(BUILD)/q2-playdate
+
+.PHONY: q2-toolchain
+q2-toolchain: $(Q2_DEPS)
+
+$(BUILD)/q2-cc: tools/q2-cc.in
+	mkdir -p $(BUILD)
+	sed -e 's|@SYSROOT@|$(abspath $(Q2_SYSROOT))|' -e 's|@RT@|$(Q2_RT)|' $< > $@
+	chmod +x $@
+
+$(Q2_RT)/q2_crt.o: src/q2_crt.c $(BUILD)/q2-cc
+	mkdir -p $(Q2_RT)
+	$(CC) -O0 -D_GNU_SOURCE -D_LARGEFILE64_SOURCE -c $< -o $@
+
+$(Q2_RT)/libatomic.a: src/q2_atomic.c $(BUILD)/q2-cc
+	mkdir -p $(Q2_RT)
+	$(CC) -O2 -c $< -o $(Q2_RT)/q2_atomic.o
+	rm -f $@
+	llvm-ar rcs $@ $(Q2_RT)/q2_atomic.o
 
 $(LUA_DIR)/.pinned:
 	mkdir -p build
@@ -36,16 +78,20 @@ build/json_lua.h: src/json.lua tools/embed_lua.py
 	mkdir -p build
 	python3 tools/embed_lua.py src/json.lua json_lua $@
 
-$(BUILD)/q2-playdate: src/runner.c src/card.c src/card.h src/bundle.h src/file.c src/file.h src/image.c src/image.h src/picker.c src/picker.h src/runtime.c src/runtime.h src/itch.c src/itch.h build/json_lua.h Makefile $(LUA_DIR)/.pinned $(TINYALSA_DIR)/.pinned
+NATIVE_SOURCES := src/native.c src/native_table.c src/native_api.c src/native_gfx.c src/native_sprite.c src/native_sound.c
+NATIVE_HEADERS := src/native.h src/native_api.h src/native_table.h
+
+$(BUILD)/q2-playdate: src/runner.c src/card.c src/card.h src/bundle.h src/file.c src/file.h src/image.c src/image.h src/system_font.c src/picker.c src/picker.h src/runtime.c src/runtime.h src/itch.c src/itch.h $(NATIVE_SOURCES) $(NATIVE_HEADERS) build/json_lua.h Makefile $(LUA_DIR)/.pinned $(TINYALSA_DIR)/.pinned $(UNICORN_BUILD)/.built $(Q2_DEPS)
 	mkdir -p $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -DQ2_BUILD_ID='"$(BUILD_ID)"' -Ibuild -I$(LUA_DIR) -I$(TINYALSA_DIR)/include $(LDFLAGS) -o $@ src/runner.c src/card.c src/file.c src/image.c src/picker.c src/runtime.c src/itch.c $(TINYALSA_SOURCES) $(LUA_SOURCES) -lm -lz
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DQ2_BUILD_ID='"$(BUILD_ID)"' -Ibuild -I$(LUA_DIR) -I$(TINYALSA_DIR)/include -I$(UNICORN_SRC)/include $(LDFLAGS) -o $@ src/runner.c src/card.c src/file.c src/image.c src/system_font.c src/picker.c src/runtime.c src/itch.c $(NATIVE_SOURCES) $(TINYALSA_SOURCES) $(LUA_SOURCES) \
+		-Wl,--start-group $(UNICORN_LIBS) -Wl,--end-group -lm -lz -pthread $(UNICORN_EXTRA_LIBS)
 
 build/luac: Makefile $(LUA_DIR)/.pinned
 	$(HOST_CC) -O2 -I$(LUA_DIR) -o $@ $(LUA_DIR)/luac.c $(LUA_SOURCES) -lm
 
 build/host/image-test: tests/image_test.c src/image.c src/image.h Makefile $(LUA_DIR)/.pinned
 	mkdir -p build/host
-	$(HOST_CC) $(CFLAGS) -Isrc -I$(LUA_DIR) -o $@ tests/image_test.c src/image.c $(LUA_SOURCES) -lm -lz
+	$(HOST_CC) $(CFLAGS) -Isrc -I$(LUA_DIR) -o $@ tests/image_test.c src/image.c src/system_font.c $(LUA_SOURCES) -lm -lz
 
 check: all build/luac build/host/image-test
 	python3 tests/smoke.py build/luac $(BUILD)/q2-playdate $(RUNNER)
@@ -53,11 +99,13 @@ check: all build/luac build/host/image-test
 	python3 tests/image_smoke.py build/luac $(BUILD)/q2-playdate $(RUNNER)
 	python3 tests/file_smoke.py build/luac $(BUILD)/q2-playdate $(RUNNER)
 	python3 tests/json_smoke.py build/luac $(BUILD)/q2-playdate $(RUNNER)
+	python3 tests/native_smoke.py $(BUILD)/q2-playdate $(RUNNER)
 
 
 $(BUILD)/q2-playdate-itch: $(wildcard itch/*.go) itch/go.mod itch/go.sum
 	mkdir -p $(BUILD)
 	cd itch && CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat $(GO) build -buildvcs=false -trimpath -ldflags="-s -w" -o "$(abspath $@)" .
+	python3 tools/mark-nan2008.py $@
 
 .PHONY: check-itch
 check-itch:
@@ -75,7 +123,9 @@ $(SDK_PDC):
 	rm -f "$@.tar.gz"
 
 card: $(BUILD)/q2-playdate $(BUILD)/q2-playdate-itch $(PDC_DEP) icon.png icon-40.png pane.png
-	readelf -h $< | grep -q 'Machine:.*MIPS'
+	@test -n "$(Q2_SYSROOT)" || { echo "card needs the Q2 build: set Q2_SYSROOT (tools/q2-sysroot.sh)"; exit 1; }
+	llvm-readelf -h $< | grep -q 'Machine:.*MIPS'
+	llvm-readelf -h $< | grep -q nan2008
 	mkdir -p $(BUILD)/card/.playdate/games
 	cp $(BUILD)/q2-playdate $(BUILD)/q2-playdate-itch q2app LICENSE icon.png icon-40.png pane.png $(BUILD)/card/.playdate/
 	cp $(LUA_DIR)/doc/readme.html $(BUILD)/card/.playdate/Lua-license.html
@@ -84,18 +134,13 @@ card: $(BUILD)/q2-playdate $(BUILD)/q2-playdate-itch $(PDC_DEP) icon.png icon-40
 	cp "$$($(GO) env GOROOT)/LICENSE" $(BUILD)/card/.playdate/Go-license.txt
 	cd itch && cp "$$($(GO) list -m -f '{{.Dir}}' golang.org/x/net)/LICENSE" "$(abspath $(BUILD))/card/.playdate/x-net-license.txt"
 	cp $(TINYALSA_DIR)/LICENSE $(BUILD)/card/.playdate/TinyALSA-license.txt
+	cp $(UNICORN_SRC)/COPYING $(BUILD)/card/.playdate/Unicorn-COPYING.txt
+	cp $(UNICORN_SRC)/COPYING.LGPL2 $(BUILD)/card/.playdate/Unicorn-COPYING.LGPL2.txt
+	cp $(UNICORN_SRC)/COPYING_GLIB $(BUILD)/card/.playdate/Unicorn-COPYING_GLIB.txt
+	cp licenses/DejaVu-LICENSE.txt $(BUILD)/card/.playdate/
 	"$(PDC)" demo $(BUILD)/card/.playdate/demo.pdx
 	"$(PDC)" demos/save-tone $(BUILD)/card/.playdate/games/Save-and-Tone.pdx
-	cd $(BUILD)/card && rm -f ../q2-playdate-card.zip && zip -q -r ../q2-playdate-card.zip .playdate/q2app .playdate/icon.png .playdate/icon-40.png .playdate/pane.png .playdate/q2-playdate .playdate/q2-playdate-itch .playdate/itch-ca.pem .playdate/NOTICE .playdate/NextUI-Itchio-Pak-LICENSE .playdate/COPYING .playdate/Go-license.txt .playdate/x-net-license.txt .playdate/LICENSE .playdate/Lua-license.html .playdate/TinyALSA-license.txt .playdate/demo.pdx .playdate/games/
-
-ARM_AS ?= arm-none-eabi-as
-ARM_LD ?= arm-none-eabi-ld
-UNICORN_SRC ?= build/unicorn
-UNICORN_BUILD ?= build/unicorn-cross
-UNICORN_REV := 7c5db94191defc1e04a4f66f4eb1220903cba837
-UNICORN_LIBS := $(addprefix $(UNICORN_BUILD)/,libunicorn-static.a libarm-softmmu.a libunicorn-common.a)
-CMAKE ?= cmake
-JOBS ?= 4
+	cd $(BUILD)/card && rm -f ../q2-playdate-card.zip && zip -q -r ../q2-playdate-card.zip .playdate/q2app .playdate/icon.png .playdate/icon-40.png .playdate/pane.png .playdate/q2-playdate .playdate/q2-playdate-itch .playdate/itch-ca.pem .playdate/NOTICE .playdate/NextUI-Itchio-Pak-LICENSE .playdate/COPYING .playdate/Go-license.txt .playdate/x-net-license.txt .playdate/LICENSE .playdate/Lua-license.html .playdate/TinyALSA-license.txt .playdate/Unicorn-COPYING.txt .playdate/Unicorn-COPYING.LGPL2.txt .playdate/Unicorn-COPYING_GLIB.txt .playdate/DejaVu-LICENSE.txt .playdate/demo.pdx .playdate/games/
 
 .PHONY: native-probe check-native
 native-probe: $(BUILD)/native-probe $(BUILD)/native.pdx/pdex.bin
@@ -109,11 +154,12 @@ $(UNICORN_SRC)/.pinned:
 	git -C $(UNICORN_SRC) checkout --detach $(UNICORN_REV)
 	touch $@
 
-$(UNICORN_BUILD)/.built: $(UNICORN_SRC)/.pinned
+$(UNICORN_BUILD)/.built: $(UNICORN_SRC)/.pinned $(Q2_DEPS)
 	$(CMAKE) -S $(UNICORN_SRC) -B $(UNICORN_BUILD) -DCMAKE_SYSTEM_NAME=Linux \
-		-DCMAKE_SYSTEM_PROCESSOR=mipsel -DCMAKE_C_COMPILER="$(CC)" \
+		-DCMAKE_SYSTEM_PROCESSOR=$(firstword $(subst -, ,$(shell $(CC) -dumpmachine))) -DCMAKE_C_COMPILER="$(CC)" \
 		-DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS=-static \
-		-DUNICORN_ARCH=arm -DBUILD_SHARED_LIBS=OFF -DUNICORN_BUILD_TESTS=OFF -DUNICORN_INSTALL=OFF
+		-DUNICORN_ARCH=arm -DBUILD_SHARED_LIBS=OFF -DUNICORN_BUILD_TESTS=OFF -DUNICORN_INSTALL=OFF \
+		$(UNICORN_CMAKE_FLAGS)
 	$(CMAKE) --build $(UNICORN_BUILD) --target unicorn -j $(JOBS)
 	touch $@
 

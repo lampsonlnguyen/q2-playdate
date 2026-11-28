@@ -320,7 +320,7 @@ assert(font:getTextWidth("hi") == 20, "font getTextWidth estimate")
 local tw, th = font:getTextSize("hi")
 assert(tw == 20 and th == 16, "font getTextSize estimate")
 local gw, gh = gfx.getTextSize("hi")
-assert(gw == 16 and gh == 16, "getTextSize estimate")
+assert(gw >= 8 and gw <= 24 and gh == 17, "getTextSize with the system font")
 local zero = gfx.image.new(0, 16)
 local zw, zh = zero:getSize()
 assert(zw == 1 and zh == 16, "image.new 0 width clamps to 1")
@@ -400,17 +400,16 @@ def main():
         image_payload = pdi_payload(4, 4, [0xf0] * 4)
         table_payload = pdt_payload([pad4(pdi_payload(4, 4, [0xf0] * 4)),
                                      pad4(pdi_payload(4, 4, [0x00] * 4))])
-        image_entry = entry(b"Assets/pdz-image", 130,
-                            struct.pack("<I", len(image_payload)) +
-                            zlib.compress(image_payload))
-        table_entry = entry(b"Assets/pdz-table", 131,
-                            struct.pack("<I", len(table_payload)) +
-                            zlib.compress(table_payload))
+        # Entries are 4-byte aligned relative to the file, so each one is
+        # built at its real offset (compressed sizes vary between zlib builds).
+        prefix = header
+        prefix += entry(b"Assets/pdz-image", 130,
+                        struct.pack("<I", len(image_payload)) +
+                        zlib.compress(image_payload), len(prefix))
+        prefix += entry(b"Assets/pdz-table", 131,
+                        struct.pack("<I", len(table_payload)) +
+                        zlib.compress(table_payload), len(prefix))
         font_payload = bytes([12, 24, 0, 0]) + bytes(64)
-        font_entry = entry(b"Assets/pdz-font", 135,
-                           struct.pack("<I", len(font_payload)) + zlib.compress(font_payload))
-        prefix = header + image_entry + table_entry
-        # Entry alignment depends on the start of the entry.
         font_entry = entry(b"Assets/pdz-font", 135,
                            struct.pack("<I", len(font_payload)) + zlib.compress(font_payload), len(prefix))
         prefix += font_entry

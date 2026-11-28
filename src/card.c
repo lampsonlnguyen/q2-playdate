@@ -5,6 +5,7 @@
 #include "image.h"
 #include "picker.h"
 #include "itch.h"
+#include "native_api.h"
 #include "runtime.h"
 #include "lauxlib.h"
 
@@ -1270,6 +1271,25 @@ static void move_selection(Picker *picker, int direction)
         picker->selected--;
 }
 
+/* Append a line to last-error.txt on the card (and stderr), so a game or
+ * start-up failure can be read back without a console. */
+static void card_log(const char *stage, const char *message)
+{
+    fprintf(stderr, "q2-playdate %s: %s\n", stage, message);
+    FILE *log = fopen(CARD_ROOT "/last-error.txt", "a");
+    if (log) {
+        fprintf(log, "%s: %s\n", stage, message);
+        fclose(log);
+    }
+}
+
+static void card_fail(const char *stage)
+{
+    char message[256];
+    snprintf(message, sizeof message, "%s (uid %d)", strerror(errno), (int)getuid());
+    card_log(stage, message);
+}
+
 static void report_run(unsigned frames, int64_t work, int64_t peak)
 {
     FILE *log = fopen(CARD_ROOT "/last-run.txt", "w");
@@ -1433,6 +1453,27 @@ static int run_library(int fd, Display *display)
         int64_t start = now_ms();
         if (back_since >= 0 && start - back_since >= 700)
             break;
+        if (native_game_running() && !menu) {
+            native_game_input(physical | touch, (float)crank_change);
+            crank_change = 0;
+            int shown = native_game_update();
+            if (shown < 0) {
+                snprintf(error, sizeof error, "%s", native_game_error());
+                fprintf(stderr, "q2-playdate native game error:\n%s\n", error);
+                card_log("Update", error);
+                report_run(frames, work, peak);
+                native_game_close();
+            } else {
+                native_game_frame(frame);
+                display_frame(display, frame, 1);
+                int64_t elapsed = now_ms() - start;
+                work += elapsed;
+                if (elapsed > peak)
+                    peak = elapsed;
+                frames++;
+            }
+            pressed = released = 0;
+        }
         if (lua && !menu) {
             lua_pushcfunction(lua, traceback_handler);
             lua_pushcfunction(lua, update_game);
@@ -1441,11 +1482,7 @@ static int run_library(int fd, Display *display)
                 fprintf(stderr, "q2-playdate update error:\n%s\n",
                         message ? message : "Lua update failed");
                 snprintf(error, sizeof error, "%s", message ? message : "Lua update failed");
-                FILE *log = fopen(CARD_ROOT "/last-error.txt", "a");
-                if (log) {
-                    fprintf(log, "Update: %s\n", message ? message : "Lua update failed");
-                    fclose(log);
-                }
+                card_log("Update", error);
                 report_run(frames, work, peak);
                 runtime_silence();
                 lua_close(lua);
@@ -1462,12 +1499,21 @@ static int run_library(int fd, Display *display)
             }
             pressed = released = 0;
         }
-        if (!lua || menu) {
+        int playing = lua || native_game_running();
+        if (!playing || menu) {
             picker_draw(&picker, menu_frame, error, menu);
             display_frame(display, menu_frame, 0);
         }
 
         int launch = 0, library = 0, quit = 0, get_games = 0;
+        /* Frame budget: the game's refresh rate (30 fps by default). */
+        int budget = 33;
+        if (native_game_running() && !menu) {
+            float rate = native_game_refresh_rate();
+            budget = rate >= 1 ? (int)(1000.0f / rate) : 20;
+            if (budget < 20)
+                budget = 20;
+        }
         /* do-while, not while: the poll must run at least once per frame
          * even when the update overran the 33 ms budget. With a plain
          * while, a slow game (Frogger's title took ~57 ms/frame before
@@ -1476,7 +1522,7 @@ static int run_library(int fd, Display *display)
          * once with timeout 0 and drains one pending message. */
         do {
             struct pollfd input = {.fd = fd, .events = POLLIN};
-            int64_t remaining = start + 33 - now_ms();
+            int64_t remaining = start + budget - now_ms();
             int ready = poll(&input, 1, remaining > 0 ? (int)remaining : 0);
             if (ready < 0 && errno == EINTR)
                 continue;
@@ -1495,9 +1541,9 @@ static int run_library(int fd, Display *display)
                 continue;
             message[length] = '\0';
             if (sscanf(message, "w %d", &value) == 1 && value >= -2000 && value <= 2000) {
-                if (lua && !menu)
+                if (playing && !menu)
                     crank_change -= value * 1.8;
-                else if (!lua && !error[0]) {
+                else if (!playing && !error[0]) {
                     wheel -= value;
                     while (wheel >= 26 || wheel <= -26) {
                         int direction = wheel > 0 ? 1 : -1;
@@ -1519,15 +1565,17 @@ static int run_library(int fd, Display *display)
                         back_since = -1;
                     }
                 }
-                if (lua && !menu) {
+                if (playing && !menu) {
                     unsigned bit = key_mask(value);
                     set_buttons(&physical, type == 'd' ? physical | bit : physical & ~bit);
                 } else if (type == 'u' && error[0]) {
                     if (value == BACK_KEY || value == CENTRE_KEY)
                         error[0] = '\0';
                 } else if (type == 'u' && menu) {
-                    if (value == BACK_KEY)
+                    if (value == BACK_KEY) {
                         menu = 0;
+                        native_game_pause(0);
+                    }
                     if (value == CENTRE_KEY)
                         library = 1;
                 } else if (type == 'u') {
@@ -1549,11 +1597,12 @@ static int run_library(int fd, Display *display)
                 continue;
             /* Firmware touch coordinates are landscape column and row. */
             int x = value - GAME_LEFT, y = axis;
-            if (lua && !menu) {
+            if (playing && !menu) {
                 set_buttons(&touch, type != 'u' && x >= B_X - 10 && x < B_X + 22 && y >= B_Y - 10 && y < B_Y + 30 ? B : 0);
                 if (type == 'u' && x >= MENU_X - 10 && x < MENU_X + 54 && y >= MENU_Y - 10 && y < MENU_Y + 34) {
                     menu = 1;
                     runtime_silence();
+                    native_game_pause(1);
                     physical = touch = pressed = released = 0;
                     crank_change = 0;
                 }
@@ -1564,8 +1613,10 @@ static int run_library(int fd, Display *display)
                 touch_start = -1;
                 int logical_y = (y - GAME_TOP) * 5 / 4;
                 if (menu) {
-                    if (logical_y >= 64 && logical_y < 100)
+                    if (logical_y >= 64 && logical_y < 100) {
                         menu = 0;
+                        native_game_pause(0);
+                    }
                     else if (logical_y >= 100 && logical_y < 140)
                         library = 1;
                     else if (logical_y >= 140 && logical_y < 180)
@@ -1581,13 +1632,15 @@ static int run_library(int fd, Display *display)
                         move_selection(&picker, x < 107 ? -1 : 1);
                 }
             }
-        } while (now_ms() < start + 33 && !launch && !library && !quit && !get_games);
+        } while (now_ms() < start + budget && !launch && !library && !quit && !get_games);
         if (quit)
             break;
         if (library) {
             report_run(frames, work, peak);
-            lua_close(lua);
+            if (lua)
+                lua_close(lua);
             lua = NULL;
+            native_game_close();
             menu = 0;
         }
         if (get_games) {
@@ -1618,27 +1671,37 @@ static int run_library(int fd, Display *display)
                 fprintf(log, "Build: %s\nGame: %s\n", Q2_BUILD_ID, path);
                 fclose(log);
             }
-            lua = bundle_open(path, card_lua_init, error, sizeof error);
-            if (!lua) {
-                log = fopen(CARD_ROOT "/last-error.txt", "a");
-                if (log) { fprintf(log, "Launch: %s\n", error); fclose(log); }
+            if (bundle_is_native(path)) {
+                if (native_game_open(path, error, sizeof error) != 0)
+                    card_log("Launch", error);
+            } else {
+                lua = bundle_open(path, card_lua_init, error, sizeof error);
+                if (!lua)
+                    card_log("Launch", error);
             }
         }
     }
 
-    if (lua) {
+    if (lua || native_game_running())
         report_run(frames, work, peak);
+    if (lua)
         lua_close(lua);
-    }
+    native_game_close();
     runtime_silence();
     return result;
 }
 
 int card_run(void)
 {
+    /* Start a fresh log: anything below is why the app could not start. */
+    FILE *log = fopen(CARD_ROOT "/last-error.txt", "w");
+    if (log) {
+        fprintf(log, "Build: %s\nStarted as uid %d\n", Q2_BUILD_ID, (int)getuid());
+        fclose(log);
+    }
     int fb = open("/dev/fb0", O_RDWR | O_CLOEXEC);
     if (fb < 0) {
-        perror("/dev/fb0");
+        card_fail("Open /dev/fb0");
         return 1;
     }
 
@@ -1646,7 +1709,7 @@ int card_run(void)
     struct fb_fix_screeninfo fix;
     if (ioctl(fb, FBIOGET_VSCREENINFO, &var) < 0 ||
         ioctl(fb, FBIOGET_FSCREENINFO, &fix) < 0) {
-        perror("read Q2 framebuffer");
+        card_fail("Read the framebuffer layout");
         close(fb);
         return 1;
     }
@@ -1656,15 +1719,17 @@ int card_run(void)
         fix.line_length % sizeof(uint32_t) ||
         fix.line_length < var.xres * sizeof(uint32_t) ||
         (uint64_t)var.yoffset + var.yres > fix.smem_len / fix.line_length) {
-        fprintf(stderr, "Unsupported Q2 framebuffer layout (%ux%u, %u bpp, stride %u)\n",
-                var.xres, var.yres, var.bits_per_pixel, fix.line_length);
+        char message[160];
+        snprintf(message, sizeof message, "%ux%u, %u bpp, stride %u",
+                 var.xres, var.yres, var.bits_per_pixel, fix.line_length);
+        card_log("Unsupported framebuffer layout", message);
         close(fb);
         return 1;
     }
 
     uint32_t *mapping = mmap(NULL, fix.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, fb, 0);
     if (mapping == MAP_FAILED) {
-        perror("map Q2 framebuffer");
+        card_fail("Map the framebuffer");
         close(fb);
         return 1;
     }
@@ -1687,7 +1752,7 @@ int card_run(void)
         close(input);
         unlink(INPUT_PATH);
     } else {
-        perror(INPUT_PATH);
+        card_fail("Bind " INPUT_PATH);
     }
 
     munmap(mapping, fix.smem_len);

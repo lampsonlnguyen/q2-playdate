@@ -15,3 +15,6 @@ int bundle_image_payload(lua_State *lua, const char *name, int *is_table,
 
 int bundle_font_payload(lua_State *lua, const char *name,
                         uint8_t **payload, size_t *payload_len);
+
+/* 1 when the bundle is a C game (pdex.bin and no main.pdz). */
+int bundle_is_native(const char *bundle);

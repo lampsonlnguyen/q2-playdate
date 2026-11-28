@@ -1706,6 +1706,44 @@ int font_push_payload(lua_State *lua, const char *name, const uint8_t *data, siz
     return 1;
 }
 
+int image_resolve_path(const char *given, const char *ext, char *out, size_t size)
+{
+    return resolve_path(given, ext, out, size);
+}
+
+int font_load_file(const char *path, uint8_t **payload, size_t *size)
+{
+    char full[1024];
+    if (resolve_path(path, ".pft", full, sizeof full) != 0)
+        return -1;
+    size_t length;
+    uint8_t *raw = read_file(full, &length);
+    int ok = -1;
+    if (raw && length >= 16 && !memcmp(raw, "Playdate FNT", 12)) {
+        if (read_le32(raw + 12) & 0x80000000u) {
+            unsigned long len = length >= 28 ? read_le32(raw + 16) : 0, actual = len;
+            uint8_t *data = len >= 68 && len <= 8 * 1024 * 1024 ? malloc(len) : NULL;
+            if (data && uncompress(data, &actual, raw + 28, length - 28) == Z_OK && actual == len) {
+                *payload = data;
+                *size = len;
+                ok = 0;
+            } else {
+                free(data);
+            }
+        } else if (length >= 16 + 68) {
+            uint8_t *data = malloc(length - 16);
+            if (data) {
+                memcpy(data, raw + 16, length - 16);
+                *payload = data;
+                *size = length - 16;
+                ok = 0;
+            }
+        }
+    }
+    free(raw);
+    return ok;
+}
+
 static int lua_font_new(lua_State *lua)
 {
     const char *path = luaL_checkstring(lua, 1);
@@ -1825,10 +1863,10 @@ static unsigned font_bit(const uint8_t *bits, unsigned n)
 {
     return (bits[n / 8] >> (n % 8)) & 1u;
 }
-static const uint8_t *font_glyph(const Font *font, unsigned cp, size_t *length)
+static const uint8_t *font_glyph(const FontData *font, unsigned cp, size_t *length)
 {
     const uint8_t *p = font->payload;
-    size_t n = font->payload_size;
+    size_t n = font->size;
     unsigned page = cp >> 8, ch = cp & 255, count = 0, index = 0;
     if (!p || n < 68 || page >= 512 || !font_bit(p+4,page)) return NULL;
     for (unsigned j=0;j<512;j++) {
@@ -1869,10 +1907,19 @@ static unsigned font_next(const unsigned char **s)
     }
     return c;
 }
-static int font_layout(Font *font, const char *text, int x, int y, int draw, int *height)
+const uint8_t *font_data_glyph(const FontData *font, unsigned cp, size_t *length)
+{
+    return font_glyph(font, cp, length);
+}
+
+unsigned font_utf8_next(const unsigned char **s) { return font_next(s); }
+
+int font_data_text(const FontData *font, const char *text, int x, int y,
+                   DrawTarget *target, int mode, int ox, int oy,
+                   int cx, int cy, int cw, int ch, int *height)
 {
     int line=0, widest=0, lines=1;
-    int fh=font->height?font->height:16;
+    int fh=font->payload && font->size>1 && font->payload[1]?font->payload[1]:16;
     const unsigned char *s=(const unsigned char *)text;
     for(unsigned limit=0;*s && limit<8192;limit++) {
         unsigned cp=font_next(&s);
@@ -1880,8 +1927,8 @@ static int font_layout(Font *font, const char *text, int x, int y, int draw, int
         size_t len=0;
         const uint8_t *g=font_glyph(font,cp,&len);
         if(!g && cp!=' ')g=font_glyph(font,'?',&len);
-        int advance=g?g[0]:(font->width?font->width/2:8);
-        if(draw && g) {
+        int advance=g?g[0]:(font->payload&&font->payload[0]?font->payload[0]/2:8);
+        if(target && g) {
             size_t off=(4+2u*g[1]+3)&~(size_t)3;
             off+=4u*read_le16(g+2);
             if(off<=len && len-off>=16) {
@@ -1897,8 +1944,6 @@ static int font_layout(Font *font, const char *text, int x, int y, int draw, int
                     glyph.bw=w; glyph.bh=h; glyph.xoff=left; glyph.yoff=top;
                     glyph.rowbytes=stride; glyph.bitmap=(uint8_t *)p+16;
                     glyph.mask=(flags&3)?glyph.bitmap+bytes:NULL;
-                    DrawTarget *target; int mode,ox,oy,cx,cy,cw,ch;
-                    current_state(&target,&mode,&ox,&oy,&cx,&cy,&cw,&ch);
                     image_blit(target,&glyph,x+line,y+(lines-1)*(fh+font->leading),
                                0,mode,ox,oy,0,cx,cy,cw,ch);
                 }
@@ -1909,6 +1954,16 @@ static int font_layout(Font *font, const char *text, int x, int y, int draw, int
     if(line>widest)widest=line;
     if(height)*height=lines*fh+(lines-1)*font->leading;
     return widest;
+}
+
+static int font_layout(Font *font, const char *text, int x, int y, int draw, int *height)
+{
+    FontData data={font->payload,font->payload_size,font->leading,font->tracking};
+    if(!draw)
+        return font_data_text(&data,text,0,0,NULL,0,0,0,0,0,-1,-1,height);
+    DrawTarget *target; int mode,ox,oy,cx,cy,cw,ch;
+    current_state(&target,&mode,&ox,&oy,&cx,&cy,&cw,&ch);
+    return font_data_text(&data,text,x,y,target,mode,ox,oy,cx,cy,cw,ch,height);
 }
 static int lua_font_get_text_width(lua_State *lua)
 {
@@ -2490,11 +2545,13 @@ void image_install(lua_State *lua)
     lua_setfield(lua, LUA_REGISTRYINDEX, REG_FONT);
     lua_setfield(lua, -2, "font");
 
-    /* Default font (a stub: no glyphs are rendered). */
+    /* Default font: the built-in system font. */
     {
-        Font default_font;
-        memset(&default_font, 0, sizeof default_font);
-        push_udata(lua, REG_FONT, &default_font, sizeof default_font);
+        if (!font_push_payload(lua, "system", system_font, system_font_size)) {
+            Font default_font;
+            memset(&default_font, 0, sizeof default_font);
+            push_udata(lua, REG_FONT, &default_font, sizeof default_font);
+        }
         lua_setfield(lua, LUA_REGISTRYINDEX, "q2.default.font");
         lua_getfield(lua, LUA_REGISTRYINDEX, "q2.default.font");
         lua_setfield(lua, LUA_REGISTRYINDEX, "q2.current.font");

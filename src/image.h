@@ -149,6 +149,29 @@ int image_is(lua_State *lua, int index);
 int imagetable_is(lua_State *lua, int index);
 int tilemap_is(lua_State *lua, int index);
 
+/* Compiled Playdate fonts (.pft payloads, see image.c). */
+typedef struct FontData {
+    const uint8_t *payload;     /* payload[0] max width, payload[1] height */
+    size_t size;
+    int leading, tracking;
+} FontData;
+extern const uint8_t system_font[];
+extern const size_t system_font_size;
+/* Lay out UTF-8 text at (x, y); draws when target is non-NULL. Returns
+ * the widest line in pixels and the total height in *height. */
+int font_data_text(const FontData *font, const char *text, int x, int y,
+                   DrawTarget *target, int mode, int ox, int oy,
+                   int cx, int cy, int cw, int ch, int *height);
+/* A glyph record (advance in [0]) or NULL. */
+const uint8_t *font_data_glyph(const FontData *font, unsigned cp, size_t *length);
+unsigned font_utf8_next(const unsigned char **s);
+/* Load a .pft from the bundle (given without extension or with .pft).
+ * The payload is malloc'd. Returns 0 on success. */
+int font_load_file(const char *path, uint8_t **payload, size_t *size);
+/* Resolve a bundle-relative path, trying `ext` when the exact name is
+ * missing. Returns 0 when the file exists. */
+int image_resolve_path(const char *given, const char *ext, char *out, size_t size);
+
 int font_push_payload(lua_State *lua, const char *name, const uint8_t *data, size_t size);
 
 int font_current_text(lua_State *lua, int draw);

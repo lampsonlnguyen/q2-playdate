@@ -13,6 +13,7 @@
 #include "bundle.h"
 #include "file.h"
 #include "image.h"
+#include "native_api.h"
 #include "runtime.h"
 
 enum { MAX_PDZ = 8 * 1024 * 1024, MAX_CHUNK = 2 * 1024 * 1024 };
@@ -358,6 +359,17 @@ static void limit_instructions(lua_State *lua, lua_Debug *debug)
     luaL_error(lua, "probe instruction limit exceeded");
 }
 
+int bundle_is_native(const char *bundle)
+{
+    char path[4096];
+    struct stat info;
+    snprintf(path, sizeof path, "%s/pdex.bin", bundle);
+    if (stat(path, &info) != 0 || !S_ISREG(info.st_mode))
+        return 0;
+    snprintf(path, sizeof path, "%s/main.pdz", bundle);
+    return stat(path, &info) != 0;
+}
+
 lua_State *bundle_open(const char *bundle, void (*setup)(lua_State *),
                        char *error, size_t error_size)
 {
@@ -371,7 +383,9 @@ lua_State *bundle_open(const char *bundle, void (*setup)(lua_State *),
     }
     struct stat info;
     if (stat(path, &info) == 0) {
-        snprintf(error, error_size, "native Playdate bundles are unsupported");
+        snprintf(error, error_size, bundle_is_native(bundle)
+                 ? "This is a C game; it runs in the native player"
+                 : "This game mixes Lua and C (pdex.bin and main.pdz), which is not supported yet");
         return NULL;
     }
 
@@ -449,6 +463,66 @@ lua_State *bundle_open(const char *bundle, void (*setup)(lua_State *),
     return lua;
 }
 
+/* Headless native run: Q2_FRAMES frames (default 5) with the crank
+ * turning Q2_CRANK degrees a frame and buttons from Q2_BUTTONS
+ * ("frame:mask,frame:mask,..." -- the mask holds until the next entry).
+ * Q2_FRAME_OUT writes the last displayed frame as a PBM. */
+static int run_native_headless(const char *bundle)
+{
+    char error[512];
+    if (native_game_open(bundle, error, sizeof error) != 0) {
+        fprintf(stderr, "%s\n", error);
+        return EXIT_FAILURE;
+    }
+    const char *env = getenv("Q2_FRAMES");
+    int frames = env ? atoi(env) : 5;
+    env = getenv("Q2_CRANK");
+    float crank = env ? (float)atof(env) : 0.0f;
+    const char *script = getenv("Q2_BUTTONS");
+    unsigned buttons = 0;
+    int frame = 0, shown = 0;
+    for (; frame < frames; frame++) {
+        for (const char *p = script; p && *p;) {
+            int at = atoi(p);
+            const char *colon = strchr(p, ':');
+            if (!colon)
+                break;
+            if (at == frame)
+                buttons = (unsigned)strtoul(colon + 1, NULL, 0);
+            const char *comma = strchr(colon, ',');
+            p = comma ? comma + 1 : NULL;
+        }
+        native_game_input(buttons, crank);
+        int result = native_game_update();
+        if (result < 0) {
+            fprintf(stderr, "frame %d: %s\n", frame, native_game_error());
+            native_game_close();
+            return EXIT_FAILURE;
+        }
+        shown += result;
+    }
+    const char *out = getenv("Q2_FRAME_OUT");
+    if (out) {
+        static uint8_t picture[LCD_ROWS][LCD_COLUMNS];
+        native_game_frame(picture);
+        FILE *file = fopen(out, "wb");
+        if (file) {
+            fprintf(file, "P4\n%d %d\n", LCD_COLUMNS, LCD_ROWS);
+            for (int y = 0; y < LCD_ROWS; y++)
+                for (int x = 0; x < LCD_COLUMNS; x += 8) {
+                    unsigned char byte = 0;
+                    for (int b = 0; b < 8; b++)
+                        byte |= (unsigned char)(picture[y][x + b] ? 0x80 >> b : 0);
+                    fputc(byte, file);
+                }
+            fclose(file);
+        }
+    }
+    native_game_close();
+    printf("Ran native game (%d frames, %d displayed)\n", frame, shown);
+    return EXIT_SUCCESS;
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && strcmp(argv[1], "--version") == 0) {
@@ -467,6 +541,8 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
     char error[256];
+    if (bundle_is_native(argv[1]))
+        return run_native_headless(argv[1]);
     lua_State *lua = bundle_open(argv[1], card_lua_init, error, sizeof error);
     if (!lua) {
         fprintf(stderr, "%s\n", error);

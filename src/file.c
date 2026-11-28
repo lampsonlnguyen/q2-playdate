@@ -63,6 +63,15 @@ void file_set_bundle(const char *bundle)
              name ? name + 1 : (bundle ? bundle : ""));
 }
 
+const char *file_bundle_dir(void) { return bundle_dir; }
+const char *file_saves_dir(void) { return saves_dir; }
+
+static int normalize_path(const char *given, size_t len, char *rel, size_t size);
+int file_normalize(const char *given, char *rel, size_t size)
+{
+    return given ? normalize_path(given, strlen(given), rel, size) : -1;
+}
+
 /* Normalize a game-relative path into `rel` (no leading slash, no
  * empty / "." / ".." components). Returns 0 on success, -1 when the
  * path is empty, too long, or escapes the roots. A lone "/" or "."
@@ -115,7 +124,7 @@ static int normalize_path(const char *given, size_t len, char *rel, size_t size)
     return 0;
 }
 
-static int join_path(const char *base, const char *rel, char *out, size_t size)
+int file_join_path(const char *base, const char *rel, char *out, size_t size)
 {
     int n = rel[0] ? snprintf(out, size, "%s/%s", base, rel)
                    : snprintf(out, size, "%s", base);
@@ -123,7 +132,7 @@ static int join_path(const char *base, const char *rel, char *out, size_t size)
 }
 
 /* mkdir -p: create every component of a directory path. */
-static int mkdir_parents(const char *path)
+int file_mkdir_parents(const char *path)
 {
     char work[1536];
     if (strlen(path) >= sizeof work)
@@ -147,13 +156,13 @@ static int mkdir_parents(const char *path)
 static int stat_lookup(const char *rel, struct stat *sb, int *from_saves)
 {
     char path[1600];
-    if (join_path(saves_dir, rel, path, sizeof path) == 0 &&
+    if (file_join_path(saves_dir, rel, path, sizeof path) == 0 &&
         stat(path, sb) == 0) {
         if (from_saves)
             *from_saves = 1;
         return 0;
     }
-    if (join_path(bundle_dir, rel, path, sizeof path) == 0 &&
+    if (file_join_path(bundle_dir, rel, path, sizeof path) == 0 &&
         stat(path, sb) == 0) {
         if (from_saves)
             *from_saves = 0;
@@ -165,16 +174,16 @@ static int stat_lookup(const char *rel, struct stat *sb, int *from_saves)
 /* Resolve a relative path for reading. Returns 0 with the full path
  * in `out`; data_only restricts the search to the saves dir
  * (kFileReadData). */
-static int resolve_read(const char *rel, int data_only, char *out, size_t size)
+int file_resolve_read(const char *rel, int data_only, char *out, size_t size)
 {
     struct stat sb;
     char path[1600];
-    if (join_path(saves_dir, rel, path, sizeof path) == 0 &&
+    if (file_join_path(saves_dir, rel, path, sizeof path) == 0 &&
         stat(path, &sb) == 0 && S_ISREG(sb.st_mode))
         return snprintf(out, size, "%s", path) < (int)size ? 0 : -1;
     if (data_only)
         return -1;
-    if (join_path(bundle_dir, rel, path, sizeof path) == 0 &&
+    if (file_join_path(bundle_dir, rel, path, sizeof path) == 0 &&
         stat(path, &sb) == 0 && S_ISREG(sb.st_mode))
         return snprintf(out, size, "%s", path) < (int)size ? 0 : -1;
     return -1;
@@ -182,16 +191,16 @@ static int resolve_read(const char *rel, int data_only, char *out, size_t size)
 
 /* Resolve a relative path for writing (saves dir only), creating the
  * parent directories as needed. */
-static int resolve_write(const char *rel, char *out, size_t size)
+int file_resolve_write(const char *rel, char *out, size_t size)
 {
-    if (mkdir_parents(saves_dir) != 0)
+    if (file_mkdir_parents(saves_dir) != 0)
         return -1;
-    if (join_path(saves_dir, rel, out, size) != 0)
+    if (file_join_path(saves_dir, rel, out, size) != 0)
         return -1;
     char *slash = strrchr(out, '/');
     if (slash) {
         *slash = '\0';
-        int ok = mkdir_parents(out);
+        int ok = file_mkdir_parents(out);
         *slash = '/';
         if (ok != 0)
             return -1;
@@ -423,7 +432,7 @@ static int lfile_open(lua_State *lua)
     FILE *fp = NULL;
     if (mode == MODE_WRITE || mode == MODE_APPEND) {
         char path[1600];
-        if (resolve_write(rel, path, sizeof path) != 0) {
+        if (file_resolve_write(rel, path, sizeof path) != 0) {
             lua_pushnil(lua);
             lua_pushstring(lua, strerror(errno));
             return 2;
@@ -432,7 +441,7 @@ static int lfile_open(lua_State *lua)
     } else if (mode == MODE_READ || mode == MODE_READ_DATA ||
                mode == (MODE_READ | MODE_READ_DATA)) {
         char path[1600];
-        if (resolve_read(rel, mode == MODE_READ_DATA, path, sizeof path) != 0) {
+        if (file_resolve_read(rel, mode == MODE_READ_DATA, path, sizeof path) != 0) {
             lua_pushnil(lua);
             lua_pushstring(lua, "file does not exist");
             return 2;
@@ -502,7 +511,7 @@ static int lfile_list_files(lua_State *lua)
     const char *roots[2] = {saves_dir, bundle_dir};
     for (int r = 0; r < 2; r++) {
         char path[1600];
-        if (join_path(roots[r], rel, path, sizeof path) != 0)
+        if (file_join_path(roots[r], rel, path, sizeof path) != 0)
             continue;
         DIR *dir = opendir(path);
         if (!dir)
@@ -516,7 +525,7 @@ static int lfile_list_files(lua_State *lua)
             if (!show_hidden && name[0] == '.')
                 continue;
             char full[1600];
-            if (join_path(path, name, full, sizeof full) != 0)
+            if (file_join_path(path, name, full, sizeof full) != 0)
                 continue;
             struct stat sb;
             int is_dir = stat(full, &sb) == 0 && S_ISDIR(sb.st_mode);
@@ -571,7 +580,7 @@ static int lfile_mkdir(lua_State *lua)
         return 1;
     }
     char path[1600];
-    if (join_path(saves_dir, rel, path, sizeof path) != 0) {
+    if (file_join_path(saves_dir, rel, path, sizeof path) != 0) {
         lua_pushboolean(lua, 0);
         return 1;
     }
@@ -580,11 +589,11 @@ static int lfile_mkdir(lua_State *lua)
         lua_pushboolean(lua, S_ISDIR(sb.st_mode));
         return 1;
     }
-    lua_pushboolean(lua, mkdir_parents(path) == 0);
+    lua_pushboolean(lua, file_mkdir_parents(path) == 0);
     return 1;
 }
 
-static int remove_recursive(const char *path)
+int file_remove_recursive(const char *path)
 {
     struct stat sb;
     if (lstat(path, &sb) != 0)
@@ -600,11 +609,11 @@ static int remove_recursive(const char *path)
         if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
             continue;
         char child[1600];
-        if (join_path(path, entry->d_name, child, sizeof child) != 0) {
+        if (file_join_path(path, entry->d_name, child, sizeof child) != 0) {
             result = -1;
             break;
         }
-        if (remove_recursive(child) != 0) {
+        if (file_remove_recursive(child) != 0) {
             result = -1;
             break;
         }
@@ -626,7 +635,7 @@ static int lfile_delete(lua_State *lua)
         return 1;
     }
     char path[1600];
-    if (join_path(saves_dir, rel, path, sizeof path) != 0) {
+    if (file_join_path(saves_dir, rel, path, sizeof path) != 0) {
         lua_pushboolean(lua, 0);
         return 1;
     }
@@ -637,7 +646,7 @@ static int lfile_delete(lua_State *lua)
     }
     int ok;
     if (S_ISDIR(sb.st_mode))
-        ok = recursive ? remove_recursive(path) == 0 : rmdir(path) == 0;
+        ok = recursive ? file_remove_recursive(path) == 0 : rmdir(path) == 0;
     else
         ok = unlink(path) == 0;
     lua_pushboolean(lua, ok);
@@ -717,8 +726,8 @@ static int lfile_rename(lua_State *lua)
         return 1;
     }
     char old_path[1600], new_path[1600];
-    if (join_path(saves_dir, old_rel, old_path, sizeof old_path) != 0 ||
-        join_path(saves_dir, new_rel, new_path, sizeof new_path) != 0) {
+    if (file_join_path(saves_dir, old_rel, old_path, sizeof old_path) != 0 ||
+        file_join_path(saves_dir, new_rel, new_path, sizeof new_path) != 0) {
         lua_pushboolean(lua, 0);
         return 1;
     }
@@ -744,7 +753,7 @@ static void install_metadata(lua_State *lua)
 {
     lua_newtable(lua);
     char path[1200];
-    if (join_path(bundle_dir, "pdxinfo", path, sizeof path) == 0) {
+    if (file_join_path(bundle_dir, "pdxinfo", path, sizeof path) == 0) {
         FILE *info = fopen(path, "r");
         if (info) {
             char line[512];

@@ -5,8 +5,11 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  PLAYDATE_SDK_VERSION: 2.7.1
 jobs:
-  build:
+  host:
+    name: Host tests and Playdate SDK C examples
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -17,8 +20,67 @@ jobs:
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc make gcc-mipsel-linux-gnu binutils-mipsel-linux-gnu libc6-dev-mipsel-cross zlib1g-dev qemu-user python3 curl zip unzip ca-certificates
-      - name: Cross-compile static MIPS zlib
+          sudo apt-get install -y gcc make cmake zlib1g-dev python3 python3-pil curl \
+            gcc-arm-none-eabi libnewlib-arm-none-eabi
+      - name: Cache Unicorn (host)
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/unicorn
+            build/host/unicorn
+          key: unicorn-host-${{ hashFiles('Makefile') }}
+      - name: Host tests
+        run: |
+          make check CFLAGS="-O2 -Wall"
+          make check-itch
+      - name: Get the Playdate SDK
+        run: |
+          curl -fLsS --retry 3 "https://download.panic.com/playdate_sdk/Linux/PlaydateSDK-$PLAYDATE_SDK_VERSION.tar.gz" -o "$RUNNER_TEMP/sdk.tar.gz"
+          tar -xzf "$RUNNER_TEMP/sdk.tar.gz" -C "$RUNNER_TEMP"
+          echo "PLAYDATE_SDK_PATH=$RUNNER_TEMP/PlaydateSDK-$PLAYDATE_SDK_VERSION" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/PlaydateSDK-$PLAYDATE_SDK_VERSION/bin" >> "$GITHUB_PATH"
+      - name: Build and run the SDK's C examples
+        run: python3 tests/sdk_examples.py "$PLAYDATE_SDK_PATH" build/host/q2-playdate build/sdk-examples
+      - name: Upload example frames
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdk-example-frames
+          path: build/sdk-examples
+          if-no-files-found: ignore
+
+  q2:
+    name: Q2 build (nan2008), MIPS tests and card
+    runs-on: ubuntu-24.04
+    env:
+      Q2_SYSROOT: ${{ github.workspace }}/build/q2-sysroot
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: itch/go.mod
+          cache-dependency-path: itch/go.sum
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm make cmake python3 curl zip unzip squashfs-tools \
+            xz-utils qemu-user ca-certificates gcc-arm-none-eabi
+      - name: Cache the Q2 sysroot
+        id: sysroot
+        uses: actions/cache@v4
+        with:
+          path: build/q2-sysroot
+          key: q2-sysroot-v136-${{ hashFiles('tools/q2-sysroot.sh') }}
+      - name: Build the Q2 sysroot from firmware V1.36
+        if: steps.sysroot.outputs.cache-hit != 'true'
+        run: |
+          curl -fLsS --retry 3 -o "$RUNNER_TEMP/fw.zip" \
+            'https://raw.githubusercontent.com/lampsonlnguyen/q2-diamond-crush/main/fw/Q2%20Firmware%20V1.36.zip'
+          sha256sum "$RUNNER_TEMP/fw.zip"
+          sh tools/q2-sysroot.sh "$RUNNER_TEMP/fw.zip" "$Q2_SYSROOT"
+      - name: Q2 compiler wrapper and runtime
+        run: make q2-toolchain BUILD=build/q2
+      - name: Cross-compile zlib for the Q2
         run: |
           archive="$RUNNER_TEMP/zlib.tar.gz"
           for url in \
@@ -32,29 +94,40 @@ jobs:
             rm -f "$archive"
           done
           test -f "$archive"
-          tar -xzf "$RUNNER_TEMP/zlib.tar.gz" -C "$RUNNER_TEMP"
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
           cd "$RUNNER_TEMP/zlib-1.3.1"
-          CHOST=mipsel-linux-gnu ./configure --static --prefix="$RUNNER_TEMP/mipsel-zlib"
-          make -j2
+          CC="$GITHUB_WORKSPACE/build/q2/q2-cc" AR=llvm-ar RANLIB=llvm-ranlib CHOST=mipsel-linux-gnu \
+            ./configure --static --prefix="$RUNNER_TEMP/q2-zlib"
+          make -j2 libz.a
           make install
-      - name: Host tests
+      - name: Cache Unicorn (Q2)
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/unicorn
+            build/q2/unicorn
+          key: unicorn-q2-${{ hashFiles('Makefile', 'tools/q2-cc.in', 'src/q2_crt.c', 'src/q2_atomic.c', 'tools/q2-sysroot.sh') }}
+      - name: Build for the Q2 and run the smoke tests under qemu
         run: |
-          make check CFLAGS="-O2 -Wall"
-          make check-itch
-      - name: MIPS build and smoke tests
-        run: |
-          make check BUILD=build/mipsel CC=mipsel-linux-gnu-gcc CPPFLAGS="-I$RUNNER_TEMP/mipsel-zlib/include" LDFLAGS="-static -L$RUNNER_TEMP/mipsel-zlib/lib" RUNNER=qemu-mipsel
+          make check BUILD=build/q2 CFLAGS="-O2 -Wall" \
+            CPPFLAGS="-I$RUNNER_TEMP/q2-zlib/include" LDFLAGS="-L$RUNNER_TEMP/q2-zlib/lib" \
+            RUNNER="qemu-mipsel -L $Q2_SYSROOT"
+          llvm-readelf -h build/q2/q2-playdate | grep -E 'Flags|Machine'
+          llvm-readelf -d build/q2/q2-playdate | grep NEEDED
+      - name: Get pdc
+        run: make sdk
       - name: Build installable card ZIP
         run: |
-          make card BUILD=build/mipsel CC=mipsel-linux-gnu-gcc CPPFLAGS="-I$RUNNER_TEMP/mipsel-zlib/include" LDFLAGS="-static -L$RUNNER_TEMP/mipsel-zlib/lib"
-          unzip -t build/mipsel/q2-playdate-card.zip
+          make card BUILD=build/q2 CFLAGS="-O2 -Wall" \
+            CPPFLAGS="-I$RUNNER_TEMP/q2-zlib/include" LDFLAGS="-L$RUNNER_TEMP/q2-zlib/lib"
+          unzip -t build/q2/q2-playdate-card.zip
           for icon in icon.png icon-40.png pane.png; do
-            unzip -Z1 build/mipsel/q2-playdate-card.zip | grep -Fx ".playdate/$icon"
+            unzip -Z1 build/q2/q2-playdate-card.zip | grep -Fx ".playdate/$icon"
           done
-          python3 -c 'import struct, zipfile; z=zipfile.ZipFile("build/mipsel/q2-playdate-card.zip"); assert all(struct.unpack(">II", z.read(".playdate/"+n)[16:24]) == (s,s) for n,s in [("icon.png",52),("icon-40.png",40),("pane.png",96)])'
+          python3 -c 'import struct, zipfile; z=zipfile.ZipFile("build/q2/q2-playdate-card.zip"); assert all(struct.unpack(">II", z.read(".playdate/"+n)[16:24]) == (s,s) for n,s in [("icon.png",52),("icon-40.png",40),("pane.png",96)])'
       - name: Upload installable card
         uses: actions/upload-artifact@v4
         with:
           name: q2-playdate-card
-          path: build/mipsel/q2-playdate-card.zip
+          path: build/q2/q2-playdate-card.zip
           if-no-files-found: error
