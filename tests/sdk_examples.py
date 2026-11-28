@@ -40,6 +40,10 @@ def main():
             failed.append(name)
             continue
         bundle = bundles[0]
+        if os.environ.get("Q2_PRINT_SOURCES"):
+            for source in sorted((work / "src").glob("*.[ch]")):
+                print("SOURCE", name, source.name)
+                print(source.read_text(errors="replace"))
         if (bundle / "main.pdz").exists():
             rows.append((name, "skipped", "mixes Lua and C"))
             continue

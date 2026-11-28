@@ -151,7 +151,6 @@ static struct {
     float fps;
     int64_t fps_window_ms;
     int fps_frames;
-    uint8_t shown[LCD_ROWS * LCD_ROWSIZE];  /* the last displayed frame */
     int paused, exited, running;
     MenuItem menu[MAX_MENU_ITEMS];
     uint32_t file_error;    /* guest string for file->geterr */
@@ -1097,15 +1096,26 @@ int native_game_update(void)
 
 void native_game_present(void)
 {
-    uint8_t *frame = native_gfx_frame();
-    if (frame)
-        memcpy(G.shown, frame, sizeof G.shown);
+    uint8_t *frame = native_gfx_frame(), *display = native_gfx_display();
+    if (frame && display)
+        memcpy(display, frame, LCD_ROWS * LCD_ROWSIZE);
 }
 
-const uint8_t *native_game_shown(void) { return G.shown; }
+/* The displayed frame lives in guest memory (getDisplayFrame returns it,
+ * and games such as Life write to it). */
+const uint8_t *native_game_shown(void)
+{
+    static uint8_t white[LCD_ROWS * LCD_ROWSIZE];
+    const uint8_t *display = nat ? native_gfx_display() : NULL;
+    if (display)
+        return display;
+    memset(white, 0xff, sizeof white);
+    return white;
+}
 
 void native_game_frame(uint8_t out[LCD_ROWS][LCD_COLUMNS])
 {
+    const uint8_t *shown = native_game_shown();
     int scale = G.scale;
     for (int y = 0; y < LCD_ROWS; y++) {
         int sy = y - G.offset_y;
@@ -1123,7 +1133,7 @@ void native_game_frame(uint8_t out[LCD_ROWS][LCD_COLUMNS])
                 sx /= scale;
                 if (G.mosaic_x)
                     sx -= sx % (G.mosaic_x + 1);
-                white = (G.shown[sy * LCD_ROWSIZE + sx / 8] >> (7 - sx % 8)) & 1;
+                white = (shown[sy * LCD_ROWSIZE + sx / 8] >> (7 - sx % 8)) & 1;
             }
             if (G.inverted)
                 white = !white;

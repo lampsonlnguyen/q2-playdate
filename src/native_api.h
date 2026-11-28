@@ -32,6 +32,8 @@ void native_gfx_stop(void);
 void native_gfx_begin_frame(void);
 /* The frame buffer games draw into (guest memory, LCD_ROWSIZE per row). */
 uint8_t *native_gfx_frame(void);
+/* The displayed frame (getDisplayFrame), also guest memory. */
+uint8_t *native_gfx_display(void);
 /* Bitmaps: a guest handle for a host Image whose pixels live in guest memory. */
 Image *native_bitmap(uint32_t handle);
 uint32_t native_bitmap_new(int width, int height, int color, int with_mask);

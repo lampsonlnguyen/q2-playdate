@@ -1483,12 +1483,11 @@ static void g_font_glyph(NativeCall *c)
 /* ---- frame buffer ------------------------------------------------------- */
 static void g_get_frame(NativeCall *c) { ret_u(c, S.frame); }
 
-static void g_get_display_frame(NativeCall *c)
+static void g_get_display_frame(NativeCall *c) { ret_u(c, S.display); }
+
+uint8_t *native_gfx_display(void)
 {
-    uint8_t *p = native_host(c->native, S.display, LCD_ROWS * LCD_ROWSIZE);
-    if (p)
-        memcpy(p, native_game_shown(), LCD_ROWS * LCD_ROWSIZE);
-    ret_u(c, S.display);
+    return S.display ? native_host(nat, S.display, LCD_ROWS * LCD_ROWSIZE) : NULL;
 }
 
 static void g_copy_frame_bitmap(NativeCall *c)
@@ -1867,9 +1866,11 @@ void native_gfx_start(void)
     memset(&S, 0, sizeof S);
     S.frame = native_alloc(nat, LCD_ROWS * LCD_ROWSIZE);
     S.display = native_alloc(nat, LCD_ROWS * LCD_ROWSIZE);
-    uint8_t *frame = native_gfx_frame();
+    uint8_t *frame = native_gfx_frame(), *display = native_gfx_display();
     if (frame)
         memset(frame, 0xff, LCD_ROWS * LCD_ROWSIZE);
+    if (display)
+        memset(display, 0xff, LCD_ROWS * LCD_ROWSIZE);
     for (int i = 0; i < PATTERN_RING; i++)
         S.patterns[i] = native_alloc(nat, 16);
     S.system.data.payload = system_font;
