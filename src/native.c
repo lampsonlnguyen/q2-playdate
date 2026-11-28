@@ -781,17 +781,24 @@ Native *native_open(const char *bundle, char *error, size_t error_size)
         snprintf(error, error_size, "pdex.bin is too large");
         return NULL;
     }
-    uint8_t *binary = malloc(unpacked ? unpacked : 1);
-    uLongf out = unpacked;
-    if (!binary || uncompress(binary, &out, file + 0x30, size - 0x30) != Z_OK || out != unpacked ||
-        4u * relocations > unpacked) {
+    /* The payload is the image (code and data, `unpacked` bytes) followed
+     * by the relocation offsets. */
+    if (relocations > (4u << 20)) {
+        free(file);
+        snprintf(error, error_size, "pdex.bin is damaged");
+        return NULL;
+    }
+    uint32_t total = unpacked + 4u * relocations;
+    uint8_t *binary = malloc(total ? total : 1);
+    uLongf out = total;
+    if (!binary || uncompress(binary, &out, file + 0x30, size - 0x30) != Z_OK || out != total) {
         free(file);
         free(binary);
         snprintf(error, error_size, "pdex.bin is damaged or encrypted");
         return NULL;
     }
     free(file);
-    uint32_t code_len = unpacked - 4u * relocations;
+    uint32_t code_len = unpacked;
     if (program < code_len)
         program = code_len;
     if (shim >= code_len) {
@@ -823,7 +830,7 @@ Native *native_open(const char *bundle, char *error, size_t error_size)
     memcpy(n->code + (NATIVE_CODE - NATIVE_CODE_PAGE), binary, code_len);
     /* Relocations: offsets of words to rebase, listed from the end. */
     for (uint32_t i = 0; i < relocations; i++) {
-        uint32_t at = rd32(binary + unpacked - 4u * (i + 1));
+        uint32_t at = rd32(binary + total - 4u * (i + 1));
         if (at + 4 > code_len) {
             free(binary);
             native_close(n);

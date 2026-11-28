@@ -37,7 +37,8 @@ UNICORN_EXTRA_LIBS ?= $(if $(filter mips%,$(shell $(CC) -dumpmachine)),-latomic,
 # against the firmware's glibc (see tools/q2-cc.in).
 ifdef Q2_SYSROOT
 Q2_RT := $(abspath $(BUILD)/q2-rt)
-CC := $(abspath $(BUILD)/q2-cc)
+Q2_CC := $(abspath $(BUILD)/q2-cc)
+CC := $(Q2_CC)
 Q2_DEPS := $(CC) $(Q2_RT)/q2_crt.o $(Q2_RT)/libatomic.a
 UNICORN_CMAKE_FLAGS += -DCMAKE_AR=$(shell command -v llvm-ar) -DCMAKE_RANLIB=$(shell command -v llvm-ranlib) \
 	-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY
@@ -50,16 +51,16 @@ all: $(BUILD)/q2-playdate
 .PHONY: q2-toolchain
 q2-toolchain: $(Q2_DEPS)
 
-$(BUILD)/q2-cc: tools/q2-cc.in
-	mkdir -p $(BUILD)
+$(Q2_CC): tools/q2-cc.in
+	mkdir -p $(dir $@)
 	sed -e 's|@SYSROOT@|$(abspath $(Q2_SYSROOT))|' -e 's|@RT@|$(Q2_RT)|' $< > $@
 	chmod +x $@
 
-$(Q2_RT)/q2_crt.o: src/q2_crt.c $(BUILD)/q2-cc
+$(Q2_RT)/q2_crt.o: src/q2_crt.c $(Q2_CC)
 	mkdir -p $(Q2_RT)
 	$(CC) -O0 -D_GNU_SOURCE -D_LARGEFILE64_SOURCE -c $< -o $@
 
-$(Q2_RT)/libatomic.a: src/q2_atomic.c $(BUILD)/q2-cc
+$(Q2_RT)/libatomic.a: src/q2_atomic.c $(Q2_CC)
 	mkdir -p $(Q2_RT)
 	$(CC) -O2 -c $< -o $(Q2_RT)/q2_atomic.o
 	rm -f $@

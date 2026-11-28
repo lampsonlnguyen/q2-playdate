@@ -2,7 +2,7 @@
 """Pack an ARM ELF linked at address 0 into a Playdate pdex.bin, as pdc
 does for C games (format per Cranked's loader, github.com/TheLogicMaster/
 Cranked, MIT): 16-byte magic "Playdate PDX", 16-byte MD5 of the payload,
-u32 payload size, u32 program size (code + data + BSS), u32 entry offset
+u32 image size (code + data), u32 program size (code + data + BSS), u32 entry offset
 (eventHandlerShim, else eventHandler), u32 relocation count, then the
 zlib-compressed payload: the loaded image followed by the offsets of the
 words to rebase (R_ARM_ABS32 targets).
@@ -71,7 +71,7 @@ def main():
     assert entry is not None, "no eventHandler"
     payload = bytes(image) + b"".join(struct.pack("<I", r) for r in reversed(relocs))
     header = (b"Playdate PDX" + bytes(4) + hashlib.md5(payload).digest() +
-              struct.pack("<IIII", len(payload), program, entry, len(relocs)))
+              struct.pack("<IIII", len(image), program, entry, len(relocs)))
     out.mkdir(parents=True, exist_ok=True)
     (out / "pdex.bin").write_bytes(header + zlib.compress(payload, 9))
 
