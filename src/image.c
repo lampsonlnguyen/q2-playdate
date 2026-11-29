@@ -1862,6 +1862,22 @@ static int lua_font_set_leading(lua_State *lua)
     return 0;
 }
 
+/* SDK: playdate.graphics.setFontTracking(pixels): extra spacing added
+ * to every font's own tracking. */
+static int global_tracking;
+
+int gfx_set_font_tracking(lua_State *lua)
+{
+    global_tracking = (int)luaL_checknumber(lua, 1);
+    return 0;
+}
+
+int gfx_get_font_tracking(lua_State *lua)
+{
+    lua_pushinteger(lua, global_tracking);
+    return 1;
+}
+
 /* SDK: font:setTracking(tracking) / font:getTracking(). XTRIS's
  * achievement toasts call m.fonts.status:setTracking(1) at load.
  * Text is not rendered (drawText is a stub), so the value is stored
@@ -1987,7 +2003,7 @@ int font_data_text(const FontData *font, const char *text, int x, int y,
                 }
             }
         }
-        line+=advance+font->tracking;
+        line+=advance+font->tracking+global_tracking;
     }
     if(line>widest)widest=line;
     if(height)*height=lines*fh+(lines-1)*font->leading;
@@ -1996,7 +2012,7 @@ int font_data_text(const FontData *font, const char *text, int x, int y,
 
 static int font_layout(Font *font, const char *text, int x, int y, int draw, int *height)
 {
-    FontData data={font->payload,font->payload_size,font->leading,font->tracking};
+    FontData data={font->payload,font->payload_size,font->leading,font->tracking+global_tracking};
     if(!draw)
         return font_data_text(&data,text,0,0,NULL,0,0,0,0,0,-1,-1,height);
     DrawTarget *target; int mode,ox,oy,cx,cy,cw,ch;
@@ -2544,6 +2560,7 @@ static void set_int(lua_State *lua, const char *name, int value)
 /* The playdate table is on top of the stack on entry and is left there. */
 void image_install(lua_State *lua)
 {
+    global_tracking = 0;
     lua_getfield(lua, -1, "graphics");
     if (lua_isnil(lua, -1)) {
         lua_pop(lua, 1);

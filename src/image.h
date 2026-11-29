@@ -145,6 +145,9 @@ void tilemap_push(lua_State *lua, Tilemap *tilemap);
 void rect_push(lua_State *lua, double x, double y, double w, double h);
 /* If argument `index` is a rect, replace it with its x, y, w, h. */
 int rect_expand(lua_State *lua, int index);
+/* playdate.graphics.setFontTracking / getFontTracking. */
+int gfx_set_font_tracking(lua_State *lua);
+int gfx_get_font_tracking(lua_State *lua);
 Image *image_check(lua_State *lua, int index);
 Imagetable *imagetable_check(lua_State *lua, int index);
 Tilemap *tilemap_check(lua_State *lua, int index);

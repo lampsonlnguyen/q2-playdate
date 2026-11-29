@@ -56,7 +56,7 @@ def main():
                           payload[start:start + 48].hex())
                 except Exception as error:  # noqa: BLE001
                     print("ASSET decode failed", error)
-            sources = [p for p in work.rglob("*.c")
+            sources = [p for p in [*work.rglob("*.c"), *work.rglob("*.lua")]
                        if "build" not in p.relative_to(work).parts and ".pdx" not in str(p)]
             for source in sorted(sources):
                 print("SOURCE", name, source.name)

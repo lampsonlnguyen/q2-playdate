@@ -1213,6 +1213,7 @@ void card_lua_init(lua_State *lua)
         {"drawText", draw_text_stub}, {"drawTextInRect", draw_text_stub},
         {"getTextSize", get_text_size},
         {"getFont", get_font}, {"setFont", set_font},
+        {"setFontTracking", gfx_set_font_tracking}, {"getFontTracking", gfx_get_font_tracking},
         {"drawFPS", draw_fps},
         {NULL, NULL}
     };
