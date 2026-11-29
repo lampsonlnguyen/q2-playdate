@@ -319,7 +319,9 @@ static void open_game_libraries(lua_State *lua)
 {
     luaL_requiref(lua, "_G", luaopen_base, 1);
     lua_pop(lua, 1);
-    const char *restricted[] = {"dofile", "loadfile", "load", "collectgarbage"};
+    /* collectgarbage is kept: the device runtime has it, and Playorama
+     * calls it at start-up. */
+    const char *restricted[] = {"dofile", "loadfile", "load"};
     for (size_t i = 0; i < sizeof restricted / sizeof *restricted; i++) {
         lua_pushnil(lua);
         lua_setglobal(lua, restricted[i]);
