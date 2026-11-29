@@ -1736,6 +1736,46 @@ int image_resolve_path(const char *given, const char *ext, char *out, size_t siz
     return resolve_path(given, ext, out, size);
 }
 
+/* The payload of a compiled .pft file. pdc writes "Playdate FNT", u32
+ * flags, then for a compressed font (flag 0x80000000) a 16-byte block
+ * starting with the decompressed size, so the zlib stream begins at byte
+ * 32; an uncompressed font's payload follows the flags. 28 is tried too,
+ * for older files. Returns a malloc'd payload or NULL. */
+static uint8_t *pft_payload(const uint8_t *raw, size_t length, size_t *size)
+{
+    if (length < 16 || memcmp(raw, "Playdate FNT", 12) != 0)
+        return NULL;
+    if (!(read_le32(raw + 12) & 0x80000000u)) {
+        if (length < 16 + 68)
+            return NULL;
+        uint8_t *data = malloc(length - 16);
+        if (data) {
+            memcpy(data, raw + 16, length - 16);
+            *size = length - 16;
+        }
+        return data;
+    }
+    if (length < 32)
+        return NULL;
+    unsigned long len = read_le32(raw + 16);
+    if (len < 68 || len > 8 * 1024 * 1024)
+        return NULL;
+    uint8_t *data = malloc(len);
+    if (!data)
+        return NULL;
+    static const size_t starts[] = {32, 28};
+    for (size_t i = 0; i < 2; i++) {
+        unsigned long actual = len;
+        if (uncompress(data, &actual, raw + starts[i], (uLong)(length - starts[i])) == Z_OK &&
+            actual == len) {
+            *size = len;
+            return data;
+        }
+    }
+    free(data);
+    return NULL;
+}
+
 int font_load_file(const char *path, uint8_t **payload, size_t *size)
 {
     char full[1024];
@@ -1743,30 +1783,9 @@ int font_load_file(const char *path, uint8_t **payload, size_t *size)
         return -1;
     size_t length;
     uint8_t *raw = read_file(full, &length);
-    int ok = -1;
-    if (raw && length >= 16 && !memcmp(raw, "Playdate FNT", 12)) {
-        if (read_le32(raw + 12) & 0x80000000u) {
-            unsigned long len = length >= 28 ? read_le32(raw + 16) : 0, actual = len;
-            uint8_t *data = len >= 68 && len <= 8 * 1024 * 1024 ? malloc(len) : NULL;
-            if (data && uncompress(data, &actual, raw + 28, length - 28) == Z_OK && actual == len) {
-                *payload = data;
-                *size = len;
-                ok = 0;
-            } else {
-                free(data);
-            }
-        } else if (length >= 16 + 68) {
-            uint8_t *data = malloc(length - 16);
-            if (data) {
-                memcpy(data, raw + 16, length - 16);
-                *payload = data;
-                *size = length - 16;
-                ok = 0;
-            }
-        }
-    }
+    *payload = raw ? pft_payload(raw, length, size) : NULL;
     free(raw);
-    return ok;
+    return *payload ? 0 : -1;
 }
 
 static int lua_font_new(lua_State *lua)
@@ -1803,18 +1822,10 @@ static int lua_font_new(lua_State *lua)
     size_t size;
     uint8_t *raw = read_file(full, &size);
     if (raw && size >= 16 && !memcmp(raw, "Playdate FNT", 12)) {
-        int ok = 0;
-        if (read_le32(raw + 12) & 0x80000000u) {
-            if (size >= 28) {
-                unsigned long len = read_le32(raw + 16), actual = len;
-                uint8_t *data = len && len <= 8 * 1024 * 1024 ? malloc(len) : NULL;
-                if (data && uncompress(data, &actual, raw + 28, size - 28) == Z_OK && actual == len)
-                    ok = font_push_payload(lua, path, data, len);
-                free(data);
-            }
-        } else {
-            ok = font_push_payload(lua, path, raw + 16, size - 16);
-        }
+        size_t length = 0;
+        uint8_t *data = pft_payload(raw, size, &length);
+        int ok = data && font_push_payload(lua, path, data, length);
+        free(data);
         free(raw);
         if (ok) return 1;
         lua_pushnil(lua);

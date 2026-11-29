@@ -353,6 +353,8 @@ assert(pdzTable:getLength() == 2, "imported imagetable length")
 local namedFont = assert(gfx.font.new("Assets/pdz-font"))
 assert(namedFont:getHeight() == 24)
 assert(gfx.font.new("Assets/pdz-font.pft"):getHeight() == 24)
+assert(gfx.font.new("Assets/filefont"):getHeight() == 24, "compressed .pft file")
+playdate.setAutoLockDisabled(true)
 assert(gfx.font.new("Assets/pdz-image") == nil)
 local embeddedFont = assert(import("Assets/pdz-font"))
 assert(embeddedFont:getHeight() == 24)
@@ -391,6 +393,10 @@ def main():
         cell1 = pad4(pdi_payload(10, 8, [0x00, 0x00] * 8, xoff=0, yoff=1))
         (assets / "trimmed.pdt").write_bytes(pdt_file(10, 10, [cell0, cell1]))
         (assets / "pico.fnt").write_bytes(b"")
+        # A compressed .pft laid out as pdc writes it: the zlib stream at 32.
+        pft = bytes([12, 24, 0, 0]) + bytes(64)
+        (assets / "filefont.pft").write_bytes(
+            b"Playdate FNT" + struct.pack("<II", 0x80000000, len(pft)) + bytes(12) + zlib.compress(pft))
         source = bundle / "main.lua"
         bytecode = bundle / "main.luac"
         source.write_text(TEST_LUA)

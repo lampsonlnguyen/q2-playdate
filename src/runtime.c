@@ -1093,6 +1093,9 @@ void runtime_install(lua_State *lua)
     lua_setfield(lua, -2, "isSimulator");
     lua_pushcfunction(lua, sound_noop);
     lua_setfield(lua, -2, "setMenuImage");
+    /* Q2 Pod manages sleep itself; the request has nothing to change. */
+    lua_pushcfunction(lua, sound_noop);
+    lua_setfield(lua, -2, "setAutoLockDisabled");
     lua_pushcfunction(lua, draw_fps_top);
     lua_setfield(lua, -2, "drawFPS");
     lua_newtable(lua);
