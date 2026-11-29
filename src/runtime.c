@@ -3,8 +3,10 @@
 #include "runtime.h"
 #include "card.h"
 #include "file.h"
+#include "sound.h"
 #include "image.h"
 #include "json_lua.h"
+#include "collisions_lua.h"
 #include "lauxlib.h"
 
 #include <ctype.h>
@@ -43,6 +45,7 @@ static void dac(unsigned long request, int value)
 void runtime_silence(void)
 {
     remaining = 0;
+    lua_sound_reset();
     attempted = 0;
     if (output) {
         dac(0xc0044d1fu, 1);
@@ -85,7 +88,7 @@ enum { MAX_TICK = 4096 };
 void runtime_tick(void)
 {
     game_ms += 33;
-    int wanted = remaining || (mixer_active && mixer_active());
+    int wanted = remaining || (mixer_active && mixer_active()) || lua_sound_active();
     if (jack_enabled && wanted && !attempted) {
         const struct pcm_config config = {
             .channels = 2, .rate = RATE, .period_size = 1024, .period_count = 4,
@@ -103,7 +106,7 @@ void runtime_tick(void)
         }
     }
     unsigned count = TICK_SAMPLES;
-    if (mixer) {
+    if (mixer || lua_sound_active()) {
         /* Mix as much as the frame took, so audio keeps pace with any
          * refresh rate; with a device, top its buffer up instead. */
         struct timespec now;
@@ -125,11 +128,14 @@ void runtime_tick(void)
     }
     if (!output) {
         /* No device (or headless): still advance the mix so sounds end. */
-        if (mixer && count) {
+        if (count && (mixer || lua_sound_active())) {
             static int32_t scratch[MAX_TICK * 2];
             memset(scratch, 0, sizeof(int32_t) * 2 * count);
-            mixer(scratch, count);
+            if (mixer)
+                mixer(scratch, count);
+            lua_sound_mix(scratch, count);
         }
+        lua_sound_callbacks();
         return;
     }
     static int32_t mix[MAX_TICK][2];
@@ -137,6 +143,7 @@ void runtime_tick(void)
     memset(mix, 0, sizeof mix[0] * count);
     if (mixer)
         mixer(&mix[0][0], count);
+    lua_sound_mix(&mix[0][0], count);
     for (unsigned i = 0; i < count; ++i) {
         int32_t value = 0;
         if (remaining) {
@@ -155,6 +162,7 @@ void runtime_tick(void)
         int written = pcm_writei(output, samples, count);
         (void)written;
     }
+    lua_sound_callbacks();
 }
 
 static int play_note(lua_State *lua)
@@ -379,8 +387,8 @@ static int elapsed_ms(lua_State *lua)
     return 1;
 }
 
-/* --- Sound stubs: no audio is decoded or played. The objects accept
- * the calls games make and stay silent. --- */
+/* --- Sound: samples and players are lua_sound.c; channels are silent
+ * objects that accept the calls games make. --- */
 
 static int sound_noop(lua_State *lua)
 {
@@ -412,60 +420,7 @@ static void sound_method(lua_State *lua, const char *name, lua_CFunction fn)
     lua_setfield(lua, -2, name);
 }
 
-static int fileplayer_new(lua_State *lua)
-{
-    (void)luaL_checkstring(lua, 1);
-    lua_newtable(lua);
-    sound_method(lua, "play", sound_noop);
-    sound_method(lua, "stop", sound_noop);
-    sound_method(lua, "pause", sound_noop);
-    sound_method(lua, "isPlaying", sound_false);
-    sound_method(lua, "load", sound_noop);
-    sound_method(lua, "setStopOnUnderrun", sound_noop);
-    sound_method(lua, "setVolume", sound_noop);
-    sound_method(lua, "getVolume", sound_one);
-    sound_method(lua, "setLoop", sound_noop);
-    sound_method(lua, "isLooping", sound_false);
-    sound_method(lua, "getLength", sound_zero);
-    sound_method(lua, "setOffset", sound_noop);
-    sound_method(lua, "getOffset", sound_zero);
-    sound_method(lua, "setFinishCallback", sound_noop);
-    sound_method(lua, "setRate", sound_noop);
-    sound_method(lua, "getRate", sound_one);
-    return 1;
-}
 
-static int player_set_sample(lua_State *lua)
-{
-    lua_pushvalue(lua, 2);
-    lua_setfield(lua, 1, "_sample");
-    return 0;
-}
-static int player_get_sample(lua_State *lua)
-{
-    lua_getfield(lua, 1, "_sample");
-    return 1;
-}
-static int sampleplayer_new(lua_State *lua)
-{
-    lua_newtable(lua);
-    sound_method(lua, "play", sound_noop);
-    sound_method(lua, "stop", sound_noop);
-    sound_method(lua, "isPlaying", sound_false);
-    sound_method(lua, "setVolume", sound_noop);
-    sound_method(lua, "getVolume", sound_one);
-    sound_method(lua, "setSample", player_set_sample);
-    sound_method(lua, "getSample", player_get_sample);
-    if (lua_istable(lua, 1)) {
-        lua_pushvalue(lua, 1);
-        lua_setfield(lua, -2, "_sample");
-    }
-    sound_method(lua, "setLoop", sound_noop);
-    sound_method(lua, "setRate", sound_noop);
-    sound_method(lua, "getRate", sound_one);
-    sound_method(lua, "setFinishCallback", sound_noop);
-    return 1;
-}
 
 /* SDK: playdate.sound.channel.new() — XTRIS creates three channels
  * at load (voice-overs, SFX, BGM) and calls addSource / setVolume
@@ -533,11 +488,6 @@ int runtime_push_sample(lua_State *lua, const unsigned char *data, size_t length
     return 1;
 }
 
-static int sample_new(lua_State *lua)
-{
-    sample_fields(lua, 0, 0);
-    return 1;
-}
 
 /* --- playdate-level API stubs --- */
 
@@ -582,6 +532,29 @@ static int get_system_menu(lua_State *lua)
     lua_setfield(lua, -2, "removeAllMenuItems");
     lua_pushcfunction(lua, menu_get_items);
     lua_setfield(lua, -2, "getMenuItems");
+    return 1;
+}
+
+/* The Q2 has no accelerometer: report lying flat, screen up, as the
+ * native API does. */
+static int accelerometer_on;
+
+static int start_accelerometer(lua_State *lua) { (void)lua; accelerometer_on = 1; return 0; }
+static int stop_accelerometer(lua_State *lua) { (void)lua; accelerometer_on = 0; return 0; }
+
+static int read_accelerometer(lua_State *lua)
+{
+    if (!accelerometer_on)
+        return 0;
+    lua_pushnumber(lua, 0);
+    lua_pushnumber(lua, 0);
+    lua_pushnumber(lua, -1);
+    return 3;
+}
+
+static int accelerometer_running(lua_State *lua)
+{
+    lua_pushboolean(lua, accelerometer_on);
     return 1;
 }
 
@@ -720,10 +693,8 @@ static const char runtime_lua[] =
     "-- Sprites. Methods live on the shared pd.graphics.sprite table so\n"
     "-- class(\"X\").extends(playdate.graphics.sprite) inherits them, and\n"
     "-- sprite.new() instances get the same table as their metatable.\n"
-    "-- Collision is a stub: checkCollisions reports overlaps only, and\n"
-    "-- moveWithCollisions just moves (no slide/freeze/bounce). The real\n"
-    "-- per-frame query, querySpritesInRect, is implemented for real\n"
-    "-- because Celeste's physics (is_solid/is_ice) uses it.\n"
+    "-- Collisions with responses are src/collisions.lua; the queries\n"
+    "-- (querySpritesInRect...) are here: Celeste's physics uses them.\n"
     "local sprites = {}\n"
     "local seq = 0\n"
     "pd.graphics.sprite = {}\n"
@@ -948,29 +919,7 @@ static const char runtime_lua[] =
     "  end\n"
     "  return found\n"
     "end\n"
-    "function spritelib:checkCollisions(x, y)\n"
-    "  local collisions = {}\n"
-    "  local oldX, oldY = self.x, self.y\n"
-    "  self.x, self.y = x, y\n"
-    "  for other in iter, sprites do\n"
-    "    if other ~= self and other.visible ~= false and groupMatch(self, other)\n"
-    "      and overlaps(self, other) then\n"
-    "      local ax, ay, aw, ah = collideRectOf(self)\n"
-    "      local bx, by, bw, bh = collideRectOf(other)\n"
-    "      collisions[#collisions + 1] = {sprite = self, other = other,\n"
-    "        type = \"overlap\", overlaps = true, ti = 0,\n"
-    "        spriteRect = playdate.geometry.rect.new(ax, ay, aw, ah),\n"
-    "        otherRect = playdate.geometry.rect.new(bx, by, bw, bh)}\n"
-    "    end\n"
-    "  end\n"
-    "  self.x, self.y = oldX, oldY\n"
-    "  return x, y, collisions, #collisions\n"
-    "end\n"
-    "function spritelib:moveWithCollisions(x, y)\n"
-    "  local actualX, actualY, collisions, count = self:checkCollisions(x, y)\n"
-    "  self:moveTo(actualX, actualY)\n"
-    "  return actualX, actualY, collisions, count\n"
-    "end\n"
+    "-- checkCollisions and moveWithCollisions: src/collisions.lua.\n"
     "-- Default draw: blit the sprite's image (or its imagetable's current\n"
     "-- image, or its tilemap) at the bounds origin. A game that defines\n"
     "-- its own draw on a subclass overrides this.\n"
@@ -1043,26 +992,24 @@ void runtime_install(lua_State *lua)
     lua_setfield(lua, -2, "new");
     lua_setfield(lua, -2, "synth");
     lua_newtable(lua);
-    lua_pushcfunction(lua, fileplayer_new);
-    lua_setfield(lua, -2, "new");
-    lua_setfield(lua, -2, "fileplayer");
-    lua_newtable(lua);
-    lua_pushcfunction(lua, sampleplayer_new);
-    lua_setfield(lua, -2, "new");
-    lua_setfield(lua, -2, "sampleplayer");
-    lua_newtable(lua);
     lua_pushcfunction(lua, channel_new);
     lua_setfield(lua, -2, "new");
     lua_setfield(lua, -2, "channel");
-    lua_newtable(lua);
-    lua_pushcfunction(lua, sample_new);
-    lua_setfield(lua, -2, "new");
-    lua_setfield(lua, -2, "sample");
+    lua_sound_install(lua);
     lua_setfield(lua, -2, "sound");
 
     /* playdate-level API used by games at load time. */
     lua_pushcfunction(lua, get_system_menu);
     lua_setfield(lua, -2, "getSystemMenu");
+    accelerometer_on = 0;
+    lua_pushcfunction(lua, start_accelerometer);
+    lua_setfield(lua, -2, "startAccelerometer");
+    lua_pushcfunction(lua, stop_accelerometer);
+    lua_setfield(lua, -2, "stopAccelerometer");
+    lua_pushcfunction(lua, read_accelerometer);
+    lua_setfield(lua, -2, "readAccelerometer");
+    lua_pushcfunction(lua, accelerometer_running);
+    lua_setfield(lua, -2, "accelerometerIsRunning");
     lua_pushcfunction(lua, get_time);
     lua_setfield(lua, -2, "getTime");
     lua_pushcfunction(lua, epoch_from_time);
@@ -1115,6 +1062,17 @@ void runtime_install(lua_State *lua)
         }
     } else {
         fprintf(stderr, "Q2 Lua runtime: %s\n", lua_tostring(lua, -1));
+        lua_pop(lua, 1);
+    }
+
+    if (luaL_loadbuffer(lua, collisions_lua, sizeof collisions_lua - 1, "=q2-collisions") == LUA_OK) {
+        lua_pushvalue(lua, -2);
+        if (lua_pcall(lua, 1, 0, 0) != LUA_OK) {
+            fprintf(stderr, "Q2 Lua collisions: %s\n", lua_tostring(lua, -1));
+            lua_pop(lua, 1);
+        }
+    } else {
+        fprintf(stderr, "Q2 Lua collisions: %s\n", lua_tostring(lua, -1));
         lua_pop(lua, 1);
     }
 

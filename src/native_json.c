@@ -486,7 +486,7 @@ static void j_decode_string(NativeCall *c)
 /* decode(functions, json_reader {userdata, read}, outval) */
 static void j_decode(NativeCall *c)
 {
-    uint32_t userdata = c->words[1][0], read = c->words[1][1];
+    uint32_t read = c->words[1][0], userdata = c->words[1][1];   /* json_reader {read, userdata} */
     ret_i(c, 0);
     if (!read)
         return;

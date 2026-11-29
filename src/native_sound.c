@@ -11,6 +11,7 @@
 
 #include "native_api.h"
 #include "native_table.h"
+#include "sound.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -39,7 +40,7 @@ typedef struct {
 } Sample;
 
 /* A decoder for file players: MP3 frames or a decoded/decodable PCM image. */
-typedef struct {
+typedef struct SoundStream {
     int mp3;
     uint8_t *file;
     size_t size, at;
@@ -972,53 +973,103 @@ static void fp_new(NativeCall *c)
     ret_u(c, s ? s->handle : 0);
 }
 
-static void fp_load(NativeCall *c)
+/* Open an audio file for streaming: .pda/.wav decoded whole, MP3 decoded
+ * frame by frame while playing. Returns 0 on success. */
+static int stream_load(Stream *st, const char *path)
 {
-    Source *s = source_of(arg_p(c, 0));
     size_t n;
     char found[1200];
-    uint8_t *data = s ? load_audio(arg_s(c, 1), &n, found, sizeof found) : NULL;
-    if (!data) {
-        ret_i(c, 0);
-        return;
-    }
-    stream_close(&s->stream);
-    s->playing = 0;
-    Stream *st = &s->stream;
+    uint8_t *data = load_audio(path, &n, found, sizeof found);
+    if (!data)
+        return -1;
+    stream_close(st);
     if (n >= 16 && (!memcmp(data, "Playdate AUD", 12) || !memcmp(data, "RIFF", 4))) {
         Sample *pcm = calloc(1, sizeof *pcm);
         if (!pcm || decode_file(data, n, pcm) != 0) {
             free(pcm);
             free(data);
-            ret_i(c, 0);
-            return;
+            return -1;
         }
         free(data);
         st->pcm = pcm;
         st->total = pcm->frames;
-    } else {
-        /* MP3: keep the file and decode frames while playing. */
-        st->mp3 = 1;
-        st->file = data;
-        st->size = n;
-        mp3dec_init(&st->dec);
-        mp3dec_frame_info_t info;
-        int16_t probe[MINIMP3_MAX_SAMPLES_PER_FRAME];
-        int samples = mp3dec_decode_frame(&st->dec, data, (int)n, probe, &info);
-        if (!info.frame_bytes || samples <= 0) {
-            stream_close(st);
-            ret_i(c, 0);
-            return;
-        }
-        st->rate = info.hz;
-        st->channels = info.channels;
-        /* Estimate the length from the first frame's bitrate. */
-        if (info.bitrate_kbps > 0)
-            st->total = (uint32_t)((double)n * 8 / (info.bitrate_kbps * 1000.0) * info.hz);
-        stream_rewind(st);
+        return 0;
     }
-    ret_i(c, 1);
+    /* MP3: keep the file and decode frames while playing. */
+    st->mp3 = 1;
+    st->file = data;
+    st->size = n;
+    mp3dec_init(&st->dec);
+    mp3dec_frame_info_t info;
+    int16_t probe[MINIMP3_MAX_SAMPLES_PER_FRAME];
+    int samples = mp3dec_decode_frame(&st->dec, data, (int)n, probe, &info);
+    if (!info.frame_bytes || samples <= 0) {
+        stream_close(st);
+        return -1;
+    }
+    st->rate = info.hz;
+    st->channels = info.channels;
+    /* Estimate the length from the first frame's bitrate. */
+    if (info.bitrate_kbps > 0)
+        st->total = (uint32_t)((double)n * 8 / (info.bitrate_kbps * 1000.0) * info.hz);
+    stream_rewind(st);
+    return 0;
 }
+
+static void fp_load(NativeCall *c)
+{
+    Source *s = source_of(arg_p(c, 0));
+    if (!s) {
+        ret_i(c, 0);
+        return;
+    }
+    s->playing = 0;
+    ret_i(c, stream_load(&s->stream, arg_s(c, 1)) == 0);
+}
+
+/* ---- for the Lua runtime (sound.h) ------------------------------------- */
+int sound_load_pcm(const char *path, int16_t **pcm, uint32_t *frames, int *channels, int *rate)
+{
+    size_t n;
+    char found[1200];
+    uint8_t *data = load_audio(path, &n, found, sizeof found);
+    if (!data)
+        return -1;
+    Sample s;
+    memset(&s, 0, sizeof s);
+    int ok = decode_file(data, n, &s) == 0;
+    free(data);
+    if (!ok)
+        return -1;
+    *pcm = s.pcm;
+    *frames = s.frames;
+    *channels = s.channels;
+    *rate = s.rate ? s.rate : PD_RATE;
+    return 0;
+}
+
+SoundStream *sound_stream_open(const char *path)
+{
+    Stream *st = calloc(1, sizeof *st);
+    if (st && stream_load(st, path) != 0) {
+        free(st);
+        st = NULL;
+    }
+    return st;
+}
+
+void sound_stream_close(SoundStream *st)
+{
+    if (!st)
+        return;
+    stream_close(st);
+    free(st);
+}
+
+int sound_stream_next(SoundStream *st, int16_t out[2]) { return stream_next(st, out); }
+void sound_stream_rewind(SoundStream *st) { stream_rewind(st); }
+int sound_stream_rate(const SoundStream *st) { return stream_rate(st); }
+uint32_t sound_stream_total(const SoundStream *st) { return st->total; }
 
 static void fp_play(NativeCall *c)
 {

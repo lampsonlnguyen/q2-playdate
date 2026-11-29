@@ -1,8 +1,10 @@
-Q2 Playdate now runs **C games** (`pdex.bin`) as well as Lua games, and is built the way the Q2 needs.
+Q2 Playdate now runs **games that mix Lua and C**, plays **video**, and Lua games get **real sound** and **sprite collisions**.
 
-- **Fixes the app not starting:** earlier cards were static legacy-NaN binaries, which the Q2's X2000 kernel refuses to run. This card is built with clang for the Q2's nan2008/FP64 glibc, like other Q2 Pod apps. If anything still fails, `.playdate/last-error.txt` on the card says why.
-- **C games:** ARM code runs under the Unicorn emulator with the Playdate C API implemented by the player: system, graphics (bitmaps, tables, fonts, shapes, text, tilemaps), display, files, sprites with collisions, and sound (samples, file players with PCM/ADPCM/MP3, synths). The Playdate SDK's C examples run in CI.
-- **Get Games** installs C games too. Games that mix Lua and C are not supported yet.
-- Trimmed images with a left margin now draw in the right place in Lua games too.
+- **Lua + C games:** a `pdex.bin` beside `main.pdz` registers its functions and classes in `kEventInitLua` and the Lua code calls them (`playdate->lua`: arguments, results, objects, `callFunction`). Both sides draw to one screen. Get Games installs these games too.
+- **Video:** `.pdv` files play in Lua (`playdate.graphics.video`) and C (`playdate->graphics->video`). This was Playorama's blocker.
+- **Lua sound:** samples, sample players and file players (`.pda`, `.wav`, MP3) play through the headphone jack, with volume, rate, offsets, loops and finish callbacks. They were silent before.
+- **Sprite collisions in Lua:** `moveWithCollisions` / `checkCollisions` with slide, freeze, overlap and bounce, group masks and the SDK's collision info. Only sprites with a collide rect collide now, as on the Playdate.
+- **C JSON:** `playdate->json` decoding (streaming callbacks) and encoding.
+- Smaller: `gfx.drawRect` / `fillRect` accept a rect; the accelerometer reads as lying flat.
 
-Install: extract `q2-playdate-card.zip` to the microSD root (keep the hidden `.playdate` folder) and open **Library → Games → Q2 Playdate**. C games run under emulation and have not been timed on a physical Q2 yet.
+Install: extract `q2-playdate-card.zip` to the microSD root (keep the hidden `.playdate` folder) and open **Library → Games → Q2 Playdate**. C code runs under emulation and has not been timed on a physical Q2 yet.

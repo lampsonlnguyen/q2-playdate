@@ -481,6 +481,7 @@ static int check_coord(lua_State *lua, int index)
 
 static int fill_rect(lua_State *lua)
 {
+    rect_expand(lua, 1);
     int64_t x = check_coord(lua, 1);
     int64_t y = check_coord(lua, 2);
     int64_t width = check_coord(lua, 3);
@@ -520,6 +521,7 @@ static int fill_rect(lua_State *lua)
 
 static int draw_rect(lua_State *lua)
 {
+    rect_expand(lua, 1);
     int64_t x = check_coord(lua, 1), y = check_coord(lua, 2);
     int64_t w = check_coord(lua, 3), h = check_coord(lua, 4);
     if (w <= 0 || h <= 0)

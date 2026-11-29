@@ -232,6 +232,19 @@ static void j_write(void *userdata, const char *s, int n)
     encoded[encoded_len] = 0;
 }
 
+/* A json_reader that hands out a string three bytes at a time. */
+static const char *reader_text = "[10, {\"k\": 5}]";
+static unsigned reader_at;
+
+static int reader(void *userdata, u8 *buf, int size)
+{
+    CHECK(userdata == (void *)0x77, "reader userdata");
+    int n = 0;
+    while (n < size && n < 3 && reader_text[reader_at])
+        buf[n++] = (u8)reader_text[reader_at++];
+    return n;
+}
+
 static void json_checks(void)
 {
     json_decoder d;
@@ -251,6 +264,12 @@ static void json_checks(void)
     CHECK(out.type == 7 && out.data.p == (void *)0x700, "root table result");
     ok = pd->json->decodeString(&d, "{\"a\": 1,\n \"b\" 2}", &out);
     CHECK(!ok && json_error_line == 2, "decode error and line");
+    json_sum = 0;
+    struct { int (*read)(void *, u8 *, int); void *userdata; } r = {reader, (void *)0x77};
+    PDStruct2 rs;
+    memcpy(&rs, &r, sizeof rs);
+    ok = pd->json->decode(&d, rs, &out);
+    CHECK(ok && json_sum == 1000 + 5 && out.type == 6, "decode with a reader");
     json_sum = 0;
     ok = pd->json->decodeString(&d, "42", &out);
     CHECK(ok && out.type == 3 && out.data.i == 42 && json_sum == 4200, "bare value");

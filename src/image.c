@@ -2058,6 +2058,22 @@ static int lua_rect_gc(lua_State *lua)
     return 0;
 }
 
+int rect_expand(lua_State *lua, int index)
+{
+    if (!lua_isuserdata(lua, index) || !is_udata(lua, index, REG_RECT))
+        return 0;
+    Rect r = *(Rect *)lua_touserdata(lua, index);
+    lua_pushnumber(lua, r.x);
+    lua_replace(lua, index);
+    lua_pushnumber(lua, r.h);
+    lua_insert(lua, index + 1);
+    lua_pushnumber(lua, r.w);
+    lua_insert(lua, index + 1);
+    lua_pushnumber(lua, r.y);
+    lua_insert(lua, index + 1);
+    return 1;
+}
+
 static int lua_rect_new(lua_State *lua)
 {
     double x = luaL_checknumber(lua, 1);

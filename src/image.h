@@ -143,6 +143,8 @@ void imagetable_push(lua_State *lua, Imagetable *table);
 void tilemap_push(lua_State *lua, Tilemap *tilemap);
 /* Push a playdate.geometry.rect userdata. */
 void rect_push(lua_State *lua, double x, double y, double w, double h);
+/* If argument `index` is a rect, replace it with its x, y, w, h. */
+int rect_expand(lua_State *lua, int index);
 Image *image_check(lua_State *lua, int index);
 Imagetable *imagetable_check(lua_State *lua, int index);
 Tilemap *tilemap_check(lua_State *lua, int index);
