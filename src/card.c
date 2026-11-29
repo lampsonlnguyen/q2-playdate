@@ -6,6 +6,8 @@
 #include "picker.h"
 #include "itch.h"
 #include "native_api.h"
+#include "native_lua.h"
+#include "video.h"
 #include "runtime.h"
 #include "lauxlib.h"
 
@@ -140,6 +142,56 @@ void gfx_clip(int *x, int *y, int *w, int *h)
     *y = gfx.clip_y;
     *w = gfx.clip_w;
     *h = gfx.clip_h;
+}
+
+/* The Lua screen as the native frame buffer sees it (Lua+C games). */
+static void screen_pull(uint8_t *packed)
+{
+    for (int y = 0; y < LCD_ROWS; y++)
+        for (int bx = 0; bx < LCD_ROWSIZE; bx++) {
+            unsigned byte = 0;
+            for (int b = 0; b < 8; b++) {
+                int x = bx * 8 + b;
+                int white = x >= LCD_COLUMNS || y >= logical_h || x >= logical_w || logical[y][x];
+                byte |= (unsigned)white << (7 - b);
+            }
+            packed[y * LCD_ROWSIZE + bx] = (uint8_t)byte;
+        }
+}
+
+static void screen_push(const uint8_t *packed, const uint8_t *before)
+{
+    for (int y = 0; y < LCD_ROWS && y < logical_h; y++)
+        for (int bx = 0; bx < LCD_ROWSIZE; bx++) {
+            int i = y * LCD_ROWSIZE + bx;
+            if (packed[i] == before[i])
+                continue;
+            for (int b = 0; b < 8; b++) {
+                int x = bx * 8 + b;
+                if (x < LCD_COLUMNS && x < logical_w)
+                    logical[y][x] = (uint8_t)((packed[i] >> (7 - b)) & 1);
+            }
+        }
+}
+
+const NativeScreen card_screen = {screen_pull, screen_push};
+
+/* Headless runs: Q2_FRAME_OUT names a PBM for the Lua screen. */
+void card_frame_out(void)
+{
+    const char *out = getenv("Q2_FRAME_OUT");
+    FILE *file = out ? fopen(out, "wb") : NULL;
+    if (!file)
+        return;
+    fprintf(file, "P4\n%d %d\n", SOURCE_WIDTH, SOURCE_HEIGHT);
+    for (int y = 0; y < SOURCE_HEIGHT; y++)
+        for (int x = 0; x < SOURCE_WIDTH; x += 8) {
+            unsigned char byte = 0;
+            for (int b = 0; b < 8; b++)
+                byte |= (unsigned char)(logical[y][x + b] ? 0 : 0x80 >> b);
+            fputc(byte, file);
+        }
+    fclose(file);
 }
 
 /* Upscale the logical buffer into the physical frame (nearest neighbour,
@@ -1123,6 +1175,11 @@ static int get_crank_change(lua_State *lua)
 
 void card_lua_init(lua_State *lua)
 {
+    /* Headless runs never launch through the library: set up the screen. */
+    if (!gfx.target.bits) {
+        memset(logical, 1, sizeof logical);
+        gfx_reset();
+    }
     static const luaL_Reg graphics[] = {
         {"clear", clear_frame}, {"setColor", set_color}, {"fillRect", fill_rect},
         {"setPattern", set_pattern}, {"getPattern", get_pattern},
@@ -1228,6 +1285,7 @@ void card_lua_init(lua_State *lua)
     luaL_newlib(lua, display);
     lua_setfield(lua, -2, "display");
     image_install(lua);
+    video_install(lua);
     runtime_install(lua);
 }
 
@@ -1476,6 +1534,7 @@ static int run_library(int fd, Display *display)
             pressed = released = 0;
         }
         if (lua && !menu) {
+            native_game_lua_frame(physical | touch, (float)crank_change);
             lua_pushcfunction(lua, traceback_handler);
             lua_pushcfunction(lua, update_game);
             if (lua_pcall(lua, 0, 0, -2) != LUA_OK) {
@@ -1683,11 +1742,26 @@ static int run_library(int fd, Display *display)
                 fprintf(log, "Build: %s\nGame: %s\n", Q2_BUILD_ID, path);
                 fclose(log);
             }
-            if (bundle_is_native(path)) {
+            int kind = bundle_is_native(path), mixed = 0;
+            if (kind == 2) {
+                /* Lua and C: C runs the game if it sets the update
+                 * callback, Lua otherwise. */
+                runtime_set_mixer(native_sound_mix, native_sound_active);
+                mixed = native_game_open_mixed(path, error, sizeof error);
+                if (mixed < 0)
+                    card_log("Launch", error);
+            }
+            if (kind == 1) {
                 runtime_set_mixer(native_sound_mix, native_sound_active);
                 if (bundle_open_native(path, error, sizeof error) != 0)
                     card_log("Launch", error);
-            } else {
+            } else if (kind == 2 && mixed == 1) {
+                lua = bundle_open(path, card_lua_init, error, sizeof error);
+                if (!lua) {
+                    card_log("Launch", error);
+                    native_game_close();
+                }
+            } else if (kind == 0) {
                 runtime_set_mixer(NULL, NULL);
                 lua = bundle_open(path, card_lua_init, error, sizeof error);
                 if (!lua)

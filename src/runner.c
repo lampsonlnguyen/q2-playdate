@@ -14,6 +14,7 @@
 #include "file.h"
 #include "image.h"
 #include "native_api.h"
+#include "native_lua.h"
 #include "runtime.h"
 
 enum { MAX_PDZ = 8 * 1024 * 1024, MAX_CHUNK = 2 * 1024 * 1024 };
@@ -395,10 +396,11 @@ lua_State *bundle_open(const char *bundle, void (*setup)(lua_State *),
         return NULL;
     }
     struct stat info;
-    if (stat(path, &info) == 0) {
+    int mixed = stat(path, &info) == 0;
+    if (mixed && (bundle_is_native(bundle) == 1 || !native_lua_ready())) {
         snprintf(error, error_size, bundle_is_native(bundle) == 1
                  ? "This is a C game; it runs in the native player"
-                 : "This game mixes Lua and C (pdex.bin and main.pdz), which is not supported yet");
+                 : "Open this Lua+C game with native_game_open_mixed first");
         return NULL;
     }
 
@@ -449,6 +451,12 @@ lua_State *bundle_open(const char *bundle, void (*setup)(lua_State *),
             if (setup)
                 setup(lua);
             lua_setglobal(lua, "playdate");
+            /* kEventInitLua: the C code registers its functions before
+             * main.lua runs. */
+            if (mixed && native_lua_attach(lua, &card_screen) != 0)
+                problem = native_error(nat)[0] ? native_error(nat) : "the game's C code failed";
+        }
+        if (!problem) {
             /* Bound the load only: Celeste's load is ~150-250k
              * instructions and a frame is ~100-200k, so a lifetime
              * limit would kill any real game after a few frames.
@@ -560,11 +568,24 @@ int main(int argc, char **argv)
     char error[256];
     /* C games, and games whose C side runs the game (a pdex.bin that sets
      * the update callback, beside a main.pdz). */
-    if (bundle_is_native(argv[1]))
+    int kind = bundle_is_native(argv[1]);
+    if (kind == 1)
         return run_native_headless(argv[1]);
+    if (kind == 2) {
+        int mixed = native_game_open_mixed(argv[1], error, sizeof error);
+        if (mixed < 0) {
+            fprintf(stderr, "%s\n", error);
+            return EXIT_FAILURE;
+        }
+        if (mixed == 0) {
+            native_game_close();
+            return run_native_headless(argv[1]);
+        }
+    }
     lua_State *lua = bundle_open(argv[1], card_lua_init, error, sizeof error);
     if (!lua) {
         fprintf(stderr, "%s\n", error);
+        native_game_close();
         return EXIT_FAILURE;
     }
     /* Headless smoke test: run a few frames through playdate.update,
@@ -578,15 +599,19 @@ int main(int argc, char **argv)
             break;
         }
         lua_remove(lua, -2);
+        native_game_lua_frame(0, 0.0f);
         if (lua_pcall(lua, 0, 0, 0) != LUA_OK) {
             fprintf(stderr, "frame %d: %s\n", frames, lua_tostring(lua, -1));
             lua_pop(lua, 1);
             lua_close(lua);
+            native_game_close();
             return EXIT_FAILURE;
         }
         runtime_tick();
     }
+    card_frame_out();
     lua_close(lua);
+    native_game_close();
     printf("Executed main Lua chunk (%d frames)\n", frames);
     return EXIT_SUCCESS;
 }

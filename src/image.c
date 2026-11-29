@@ -40,6 +40,8 @@ void image_set_bundle(const char *bundle)
     snprintf(bundle_dir, sizeof bundle_dir, "%s", bundle ? bundle : "");
 }
 
+const char *image_bundle_dir(void) { return bundle_dir; }
+
 /* Resolve a game-relative path to a file on disk, trying the path as
  * given and then with `ext` appended. Rejects absolute paths and any
  * ".." component. Returns 0 and writes the full path on success. */

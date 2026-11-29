@@ -127,9 +127,8 @@ func installZIP(reader io.ReaderAt, size int64, dir, name string) error {
 		prefix := strings.TrimSuffix(entry, "pdxinfo")
 		native := folded[strings.ToLower(prefix+"pdex.bin")]
 		lua := folded[strings.ToLower(prefix+"main.pdz")]
-		// A Lua game (main.pdz) or a C game (pdex.bin); games that mix
-		// both are not supported yet.
-		if native == lua || (lua && !luaPDZ(files[prefix+"main.pdz"])) ||
+		// A Lua game (main.pdz), a C game (pdex.bin), or both.
+		if (!native && !lua) || (lua && !luaPDZ(files[prefix+"main.pdz"])) ||
 			(native && !nativePDEX(files[prefix+"pdex.bin"])) {
 			continue
 		}

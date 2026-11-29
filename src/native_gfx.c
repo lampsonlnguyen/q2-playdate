@@ -7,6 +7,8 @@
 #define _GNU_SOURCE
 
 #include "native_api.h"
+#include "native_lua.h"
+#include "video.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -252,6 +254,7 @@ static int surface(uint32_t target, DrawTarget *t)
         t->height = b->img.height;
         t->stride = b->img.rowbytes;
     } else {
+        native_lua_touch_frame();
         t->bits = native_gfx_frame();
         t->width = LCD_COLUMNS;
         t->height = LCD_ROWS;
@@ -1486,7 +1489,11 @@ static void g_font_glyph(NativeCall *c)
 }
 
 /* ---- frame buffer ------------------------------------------------------- */
-static void g_get_frame(NativeCall *c) { ret_u(c, S.frame); }
+static void g_get_frame(NativeCall *c)
+{
+    native_lua_expose_frame();
+    ret_u(c, S.frame);
+}
 
 static void g_get_display_frame(NativeCall *c) { ret_u(c, S.display); }
 
@@ -1498,6 +1505,7 @@ uint8_t *native_gfx_display(void)
 static void g_copy_frame_bitmap(NativeCall *c)
 {
     Bitmap *b = bitmap_new(LCD_COLUMNS, LCD_ROWS);
+    native_lua_touch_frame();
     uint8_t *frame = native_gfx_frame();
     if (b && frame)
         for (int y = 0; y < LCD_ROWS; y++)
@@ -1773,15 +1781,144 @@ static void tm_draw(NativeCall *c)
         }
 }
 
-/* ---- video: not supported (no .pdv decoder) -------------------------------- */
-static void v_load(NativeCall *c) { ret_u(c, 0); }
+/* ---- video (.pdv, decoded by video.c) ------------------------------------- */
+typedef struct {
+    Pdv *pdv;
+    uint32_t context;       /* bitmap handle, 0 for the frame buffer */
+    int current;
+    uint32_t error;         /* guest string, or 0 */
+} Video;
+
+static Video *video_of(uint32_t handle) { return nobj_get(handle, KIND_VIDEO); }
+
+static void video_error(Video *v, const char *message)
+{
+    if (v->error)
+        native_free(nat, v->error);
+    v->error = message ? native_strdup(nat, message) : 0;
+}
+
+static void v_load(NativeCall *c)
+{
+    ret_u(c, 0);
+    char full[1200], error[256];
+    const char *path = arg_s(c, 0);
+    if (!path || image_resolve_path(path, ".pdv", full, sizeof full) != 0) {
+        fprintf(stderr, "native: could not find video %s\n", path ? path : "");
+        return;
+    }
+    Pdv *pdv = pdv_open(full, error, sizeof error);
+    Video *v = pdv ? calloc(1, sizeof *v) : NULL;
+    uint32_t handle = v ? nobj_new(KIND_VIDEO, v) : 0;
+    if (!handle) {
+        fprintf(stderr, "native: %s\n", pdv ? "out of memory" : error);
+        pdv_close(pdv);
+        free(v);
+        return;
+    }
+    v->pdv = pdv;
+    v->current = -1;
+    ret_u(c, handle);
+}
+
+static void v_free(NativeCall *c)
+{
+    Video *v = video_of(arg_p(c, 0));
+    if (!v)
+        return;
+    pdv_close(v->pdv);
+    video_error(v, NULL);
+    nobj_free(arg_p(c, 0), KIND_VIDEO);
+    free(v);
+}
+
+static void v_set_context(NativeCall *c)
+{
+    Video *v = video_of(arg_p(c, 0));
+    Bitmap *b = bitmap_of(arg_p(c, 1));
+    ret_i(c, 0);
+    if (!v)
+        return;
+    if (!b) {
+        video_error(v, "not a bitmap");
+        return;
+    }
+    v->context = b->handle;
+    ret_i(c, 1);
+}
+
+static void v_use_screen(NativeCall *c)
+{
+    Video *v = video_of(arg_p(c, 0));
+    if (v)
+        v->context = 0;
+}
+
+static void v_get_context(NativeCall *c)
+{
+    Video *v = video_of(arg_p(c, 0));
+    ret_u(c, 0);
+    if (!v)
+        return;
+    if (!v->context || !bitmap_of(v->context)) {
+        Bitmap *b = bitmap_new(pdv_width(v->pdv), pdv_height(v->pdv));
+        if (!b)
+            return;
+        v->context = b->handle;
+    }
+    ret_u(c, v->context);
+}
+
+static void v_render(NativeCall *c)
+{
+    Video *v = video_of(arg_p(c, 0));
+    ret_i(c, 0);
+    if (!v)
+        return;
+    int n = arg_i(c, 1);
+    const uint8_t *bits = pdv_frame(v->pdv, n);
+    if (!bits) {
+        video_error(v, "could not decode the frame");
+        return;
+    }
+    DrawTarget t;
+    if (surface(v->context, &t) != 0)
+        return;
+    int w = pdv_width(v->pdv), h = pdv_height(v->pdv), rb = pdv_rowbytes(v->pdv);
+    for (int y = 0; y < h && y < t.height; y++) {
+        uint8_t *row = t.bits + (size_t)y * (size_t)t.stride;
+        if (w <= t.width && w % 8 == 0) {
+            memcpy(row, bits + (size_t)y * (size_t)rb, (size_t)rb);
+            if (t.mask)
+                memset(t.mask + (size_t)y * (size_t)t.stride, 0xff, (size_t)rb);
+            continue;
+        }
+        for (int x = 0; x < w && x < t.width; x++)
+            image_set_pixel(&t, x, y, (bits[y * rb + x / 8] >> (7 - x % 8)) & 1);
+    }
+    v->current = n;
+    ret_i(c, 1);
+}
 
 static void v_error(NativeCall *c)
 {
-    static uint32_t message;
-    if (!message)
-        message = native_strdup(c->native, "video playback is not supported on Q2");
-    ret_u(c, message);
+    Video *v = video_of(arg_p(c, 0));
+    ret_u(c, v ? v->error : 0);
+}
+
+static void v_info(NativeCall *c)
+{
+    Video *v = video_of(arg_p(c, 0));
+    if (!v)
+        return;
+    uint32_t out[5] = {(uint32_t)pdv_width(v->pdv), (uint32_t)pdv_height(v->pdv),
+                       float_bits(pdv_frame_rate(v->pdv)), (uint32_t)pdv_frame_count(v->pdv),
+                       (uint32_t)v->current};
+    for (int k = 0; k < 5; k++) {
+        uint32_t *p = arg_p(c, k + 1) ? native_host(nat, arg_p(c, k + 1), 4) : NULL;
+        if (p)
+            memcpy(p, &out[k], 4);
+    }
 }
 
 const NativeBinding native_gfx_bindings[] = {
@@ -1861,7 +1998,13 @@ const NativeBinding native_gfx_bindings[] = {
     {"playdate_tilemap_getTileAtPosition", tm_get_tile},
     {"playdate_tilemap_drawAtPoint", tm_draw},
     {"playdate_video_loadVideo", v_load},
+    {"playdate_video_freePlayer", v_free},
+    {"playdate_video_setContext", v_set_context},
+    {"playdate_video_useScreenContext", v_use_screen},
+    {"playdate_video_renderFrame", v_render},
     {"playdate_video_getError", v_error},
+    {"playdate_video_getInfo", v_info},
+    {"playdate_video_getContext", v_get_context},
     {NULL, NULL},
 };
 
@@ -1910,6 +2053,14 @@ static void free_tilemap_slot(uint32_t handle, void *ptr)
     free(t);
 }
 
+static void free_video_slot(uint32_t handle, void *ptr)
+{
+    (void)handle;
+    Video *v = ptr;
+    pdv_close(v->pdv);
+    free(v);
+}
+
 void native_gfx_stop(void)
 {
     /* Guest memory goes with the game; free the host side only. */
@@ -1917,6 +2068,7 @@ void native_gfx_stop(void)
     nobj_each(KIND_TABLE, free_table_slot);
     nobj_each(KIND_FONT, free_font_slot);
     nobj_each(KIND_TILEMAP, free_tilemap_slot);
+    nobj_each(KIND_VIDEO, free_video_slot);
     memset(&S, 0, sizeof S);
 }
 

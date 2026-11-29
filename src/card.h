@@ -17,3 +17,8 @@ int card_run(void);
 /* Install the playdate API (graphics, display, runtime) on the
  * playdate table at the top of the stack. */
 void card_lua_init(lua_State *lua);
+/* The Lua screen, shared with a Lua+C game's C code (native_lua.h). */
+struct NativeScreen;
+extern const struct NativeScreen card_screen;
+/* Headless runs: write the Lua screen to $Q2_FRAME_OUT (PBM), if set. */
+void card_frame_out(void);

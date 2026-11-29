@@ -90,6 +90,7 @@ void imagetable_free(Imagetable *table);
 
 /* Bundle directory used to resolve image paths (set by bundle_open). */
 void image_set_bundle(const char *bundle);
+const char *image_bundle_dir(void);
 
 /* Blit an image onto a target at (x, y) in target coordinates, applying
  * the image's trim offset, flip, the current draw mode, and (unless

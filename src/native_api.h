@@ -24,6 +24,8 @@ extern const NativeBinding native_sys_bindings[];
 extern const NativeBinding native_gfx_bindings[];
 extern const NativeBinding native_sprite_bindings[];
 extern const NativeBinding native_sound_bindings[];
+extern const NativeBinding native_lua_bindings[];
+extern const NativeBinding native_json_bindings[];
 
 /* Graphics (native_gfx.c) */
 enum { LCD_COLUMNS = 400, LCD_ROWS = 240, LCD_ROWSIZE = 52 };
@@ -71,6 +73,15 @@ void native_sound_callbacks(void);
 /* --- for card.c and runner.c ----------------------------------------- */
 /* Load and initialise a native game. Returns 0, or -1 with error set. */
 int native_game_open(const char *bundle, char *error, size_t error_size);
+/* As native_game_open, for a bundle that also has main.pdz: returns 1
+ * when the C code set no update callback, so Lua runs the game (see
+ * native_lua.h; native_game_running() stays 0 and the native side only
+ * answers calls), 0 when C runs it, -1 on an error. */
+int native_game_open_mixed(const char *bundle, char *error, size_t error_size);
+/* A Lua+C game whose C code is open and waiting for its Lua state. */
+int native_lua_ready(void);
+/* Per Lua frame of a Lua+C game: input, sound callbacks. */
+void native_game_lua_frame(unsigned buttons, float crank_degrees);
 /* Run one frame: the update callback. Returns 1 when the screen changed,
  * 0 when not, -1 on an error (native_game_error says which). */
 int native_game_update(void);

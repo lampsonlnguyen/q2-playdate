@@ -48,7 +48,7 @@ func TestInstallZIP(t *testing.T) {
 		t.Fatalf("duplicate: %v", err)
 	}
 	for name, value := range map[string][]byte{
-		"Release/Demo.pdx/pdex.bin":        append([]byte("Playdate PDX"), make([]byte, 36)...), // Lua and C mixed
+		"Release/Demo.pdx/pdex.bin":        append([]byte("Playdate PDX\x00\x00\x00\x40"), make([]byte, 32)...), // encrypted C half
 		"../escape":                        []byte("traversal"),
 		"Release/Demo.pdx/ASSETS/demo.txt": []byte("case collision"),
 	} {
@@ -59,6 +59,13 @@ func TestInstallZIP(t *testing.T) {
 		}
 		delete(entries, name)
 	}
+	// Lua and C in one bundle.
+	entries["Release/Demo.pdx/pdex.bin"] = append([]byte("Playdate PDX"), make([]byte, 36)...)
+	mixed := fixture(t, entries)
+	if err := installZIP(mixed, mixed.Size(), dir, "Mixed.pdx"); err != nil {
+		t.Fatalf("Lua+C bundle: %v", err)
+	}
+	delete(entries, "Release/Demo.pdx/pdex.bin")
 	native := map[string][]byte{
 		"Native.pdx/pdxinfo":  []byte("name=Native"),
 		"Native.pdx/pdex.bin": append([]byte("Playdate PDX"), make([]byte, 36)...),

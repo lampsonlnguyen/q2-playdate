@@ -9,6 +9,7 @@
 #include "native_api.h"
 #include "native_table.h"
 #include "file.h"
+#include "native_lua.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -151,7 +152,7 @@ static struct {
     float fps;
     int64_t fps_window_ms;
     int fps_frames;
-    int paused, exited, running;
+    int paused, exited, running, lua_hosted;
     MenuItem menu[MAX_MENU_ITEMS];
     uint32_t file_error;    /* guest string for file->geterr */
     uint32_t system_info;
@@ -968,7 +969,8 @@ const NativeBinding native_sys_bindings[] = {
 void native_api_bind(NativeHandler handlers[])
 {
     const NativeBinding *lists[] = {native_sys_bindings, native_gfx_bindings,
-                                    native_sprite_bindings, native_sound_bindings};
+                                    native_sprite_bindings, native_sound_bindings,
+                                    native_lua_bindings, native_json_bindings};
     for (size_t l = 0; l < sizeof lists / sizeof *lists; l++)
         for (const NativeBinding *b = lists[l]; b->name; b++) {
             int found = 0;
@@ -1001,7 +1003,30 @@ static int check(void)
     return G.error[0] ? -1 : 0;
 }
 
+static int game_open(const char *bundle, char *error, size_t error_size, int mixed);
+
 int native_game_open(const char *bundle, char *error, size_t error_size)
+{
+    return game_open(bundle, error, error_size, 0) == 0 ? 0 : -1;
+}
+
+int native_game_open_mixed(const char *bundle, char *error, size_t error_size)
+{
+    return game_open(bundle, error, error_size, 1);
+}
+
+int native_lua_ready(void) { return nat && G.lua_hosted; }
+
+void native_game_lua_frame(unsigned buttons, float crank_degrees)
+{
+    if (!nat || !native_lua_active())
+        return;
+    native_game_input(buttons, crank_degrees);
+    native_sound_callbacks();
+    native_lua_frame_done();
+}
+
+static int game_open(const char *bundle, char *error, size_t error_size, int mixed)
 {
     native_game_close();
     memset(&G, 0, sizeof G);
@@ -1029,8 +1054,13 @@ int native_game_open(const char *bundle, char *error, size_t error_size)
         return -1;
     }
     if (!G.update) {
-        snprintf(error, error_size, "This game mixes Lua and C, which is not supported yet "
-                 "(its C code set no update callback)");
+        if (mixed) {
+            /* Lua runs the game; C answers its calls. */
+            G.running = 0;
+            G.lua_hosted = 1;
+            return 1;
+        }
+        snprintf(error, error_size, "This game uses Lua as well as C; open it with its main.pdz");
         native_game_close();
         return -1;
     }
@@ -1202,11 +1232,12 @@ void native_game_close(void)
 {
     if (!nat)
         return;
-    if (G.running && !native_error(nat)[0] && !G.exited) {
+    if ((G.running || G.lua_hosted) && !native_error(nat)[0] && !G.exited) {
         native_request_stop(0);
         native_event(nat, NATIVE_EVENT_TERMINATE, 0);
     }
     native_request_stop(0);
+    native_lua_detach();
     nobj_each(KIND_FILE, close_file);
     native_sound_stop();
     native_sprite_stop();
@@ -1214,7 +1245,7 @@ void native_game_close(void)
     native_close(nat);
     nat = NULL;
     nobj_reset();
-    G.running = 0;
+    G.running = G.lua_hosted = 0;
 }
 
 const char *native_game_error(void) { return G.error; }

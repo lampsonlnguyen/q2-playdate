@@ -53,7 +53,7 @@ def main():
               "Executed main Lua chunk", True)
         check(header + entry(b"main", 1, imported), "missing Lua import: lib/counter")
         (bundle / "pdex.bin").touch()
-        check(header + entry(b"main", 1, chunk), "mixes Lua and C")
+        check(header + entry(b"main", 1, chunk), "pdex.bin")
         print("PDX smoke tests passed")
 
 
