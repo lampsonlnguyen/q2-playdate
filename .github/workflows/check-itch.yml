@@ -151,7 +151,8 @@ jobs:
 
   beta-release:
     name: Publish tested beta
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release: v')
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'release: v')
     needs: [host, q2]
     runs-on: ubuntu-24.04
     permissions:
