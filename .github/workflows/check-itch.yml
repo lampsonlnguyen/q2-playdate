@@ -180,6 +180,6 @@ jobs:
           - Q2 nan2008/FP64 build and Q2 Pod 1.9.6 icons.
           - Host, SDK example and MIPS smoke tests must pass before publication.
 
-          Extract q2-playdate-card.zip to the microSD root, preserving .playdate. Keep existing games and saves.
-          Physical-device performance and individual game compatibility remain unverified. Encrypted games are unsupported; some SDK APIs are incomplete. Report errors with .playdate/last-error.txt.
+          Extract q2-playdate-card.zip to the microSD root, preserving .playdate. Put game bundles in ROMs/playdate/; saves and logs live in q2-playdate/. Keep existing games and saves until migration is verified.
+          Physical-device performance and individual game compatibility remain unverified. Encrypted games are unsupported; some SDK APIs are incomplete. Report errors with q2-playdate/last-error.txt.
           NOTES
