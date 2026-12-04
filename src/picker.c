@@ -27,7 +27,7 @@ void picker_scan(Picker *picker)
 {
     picker->count = 1;
     strcpy(picker->games[0], "CRANK DEMO");
-    DIR *dir = opendir(CARD_ROOT "/games");
+    DIR *dir = opendir(ROM_ROOT);
     if (!dir)
         return;
     struct dirent *entry;
@@ -37,8 +37,8 @@ void picker_scan(Picker *picker)
         if (len <= 4 || len >= sizeof picker->games[0] ||
             strcmp(entry->d_name + len - 4, ".pdx") != 0)
             continue;
-        char path[sizeof CARD_ROOT + 270];
-        snprintf(path, sizeof path, CARD_ROOT "/games/%s", entry->d_name);
+        char path[sizeof ROM_ROOT + 270];
+        snprintf(path, sizeof path, ROM_ROOT "/%s", entry->d_name);
         struct stat info;
         if (stat(path, &info) == 0 && S_ISDIR(info.st_mode))
             strcpy(picker->games[picker->count++], entry->d_name);
@@ -52,7 +52,7 @@ void picker_path(const Picker *picker, char *path, size_t size)
     if (picker->selected == 0)
         snprintf(path, size, CARD_ROOT "/demo.pdx");
     else
-        snprintf(path, size, CARD_ROOT "/games/%s", picker->games[picker->selected]);
+        snprintf(path, size, ROM_ROOT "/%s", picker->games[picker->selected]);
 }
 
 static void rect(uint8_t frame[PICKER_HEIGHT][PICKER_WIDTH],

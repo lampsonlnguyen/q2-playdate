@@ -48,7 +48,7 @@ static int start(Browser *browser, int download)
             _exit(127);
         if (download)
             execl(HELPER, HELPER, "download", browser->urls[browser->selected],
-                  CARD_ROOT "/games", (char *)NULL);
+                  ROM_ROOT, (char *)NULL);
         else
             execl(HELPER, HELPER, "list", page, (char *)NULL);
         _exit(127);

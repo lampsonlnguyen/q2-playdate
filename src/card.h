@@ -6,6 +6,13 @@
 #define CARD_ROOT "/mnt/mmc/.playdate"
 #endif
 
+#ifndef ROM_ROOT
+#define ROM_ROOT "/mnt/mmc/ROMs/playdate"
+#endif
+#ifndef DATA_ROOT
+#define DATA_ROOT "/mnt/mmc/q2-playdate"
+#endif
+
 enum {
     SCREEN_WIDTH = 375, SCREEN_HEIGHT = 320,
     GAME_WIDTH = 320, GAME_HEIGHT = 192,

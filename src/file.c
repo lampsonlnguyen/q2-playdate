@@ -4,11 +4,11 @@
  * - A game-relative path is normalized (leading "/" and "./" stripped,
  *   "." components dropped, ".." components rejected) and resolved
  *   against two roots: the per-game saves directory
- *   (CARD_ROOT/saves/<builtin|game>-<name>) and the bundle directory
+ *   (DATA_ROOT/saves/<builtin|game>-<name>) and the bundle directory
  *   (the .pdx folder). Reads check the saves dir first, then the
  *   bundle, matching the SDK's kFileRead rule (Data folder first,
  *   then the pdx). A leading "/" maps to the saves root, so
- *   "/Shared/..." lands in CARD_ROOT/saves/Shared/...
+ *   "/Shared/..." lands in DATA_ROOT/saves/Shared/...
  * - Writes (kFileWrite / kFileAppend), mkdir, delete and rename
  *   operate only in the saves dir; bundles are read-only on device.
  * - Host smoke tests can redirect the saves root with the
@@ -55,7 +55,7 @@ void file_set_bundle(const char *bundle)
 {
     const char *root = getenv("Q2_CARD_ROOT");
     if (!root || !*root)
-        root = CARD_ROOT;
+        root = DATA_ROOT;
     snprintf(bundle_dir, sizeof bundle_dir, "%s", bundle ? bundle : "");
     const char *name = bundle ? strrchr(bundle, '/') : NULL;
     snprintf(saves_dir, sizeof saves_dir, "%s/saves/%s-%s", root,
