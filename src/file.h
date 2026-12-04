@@ -5,7 +5,7 @@
 
 /* Bundle directory used to resolve file paths (set by bundle_open,
  * alongside image_set_bundle). Also records the per-game saves
- * directory (CARD_ROOT/saves/<builtin|game>-<name>) used as the
+ * directory (DATA_ROOT/saves/<builtin|game>-<name>) used as the
  * writable data folder. */
 void file_set_bundle(const char *bundle);
 
