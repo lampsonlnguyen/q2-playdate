@@ -1,6 +1,9 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "card.h"
+#include "file.h"
+#include <dirent.h>
+#include <sys/stat.h>
 #include "bundle.h"
 #include "image.h"
 #include "picker.h"
@@ -1337,7 +1340,7 @@ static void move_selection(Picker *picker, int direction)
 static void card_log(const char *stage, const char *message)
 {
     fprintf(stderr, "q2-playdate %s: %s\n", stage, message);
-    FILE *log = fopen(CARD_ROOT "/last-error.txt", "a");
+    FILE *log = fopen(DATA_ROOT "/last-error.txt", "a");
     if (log) {
         fprintf(log, "%s: %s\n", stage, message);
         fclose(log);
@@ -1353,7 +1356,7 @@ static void card_fail(const char *stage)
 
 static void report_run(unsigned frames, int64_t work, int64_t peak)
 {
-    FILE *log = fopen(CARD_ROOT "/last-run.txt", "w");
+    FILE *log = fopen(DATA_ROOT "/last-run.txt", "w");
     if (!log)
         return;
     struct rusage usage = {0};
@@ -1740,7 +1743,7 @@ static int run_library(int fd, Display *display)
             memset(frame, 0, sizeof frame);
             gfx_reset();
             runtime_configure(path);
-            FILE *log = fopen(CARD_ROOT "/last-error.txt", "w");
+            FILE *log = fopen(DATA_ROOT "/last-error.txt", "w");
             if (log) {
                 fprintf(log, "Build: %s\nGame: %s\n", Q2_BUILD_ID, path);
                 fclose(log);
@@ -1782,10 +1785,85 @@ static int run_library(int fd, Display *display)
     return result;
 }
 
+/* Preserve bundle trees and save trees; do not replace existing files.
+ * Interrupted copies remain hidden until renamed into place. */
+static int import_tree(const char *src, const char *dst)
+{
+    struct stat st;
+    if (lstat(src, &st)) return errno == ENOENT ? 0 : -1;
+    if (!S_ISDIR(st.st_mode)) return -1;
+    if (file_mkdir_parents(dst)) return -1;
+    DIR *dir = opendir(src);
+    if (!dir) return -1;
+    int ok = 0;
+    struct dirent *entry;
+    while ((entry = readdir(dir))) {
+        const char *name = entry->d_name;
+        if (!strcmp(name, ".") || !strcmp(name, "..") ||
+            !strncmp(name, ".pd-import-", 11)) continue;
+        char from[1024], to[1024], temp[1056];
+        if (snprintf(from, sizeof from, "%s/%s", src, name) >= (int)sizeof from ||
+            snprintf(to, sizeof to, "%s/%s", dst, name) >= (int)sizeof to) {
+            ok = -1; continue;
+        }
+        if (lstat(from, &st)) { ok = -1; continue; }
+        if (S_ISDIR(st.st_mode)) {
+            if (import_tree(from, to)) ok = -1;
+            continue;
+        }
+        if (!S_ISREG(st.st_mode)) continue;
+        if (!lstat(to, &st)) { if (!S_ISREG(st.st_mode)) ok = -1; continue; }
+        if (errno != ENOENT) { ok = -1; continue; }
+        snprintf(temp, sizeof temp, "%s/.pd-import-XXXXXX", dst);
+        FILE *in = fopen(from, "rb");
+        if (!in) { ok = -1; continue; }
+        int fd = mkstemp(temp);
+        FILE *out = fd < 0 ? NULL : fdopen(fd, "wb");
+        int copied = out != NULL;
+        if (out) {
+            char buffer[8192]; size_t n;
+            while ((n = fread(buffer, 1, sizeof buffer, in)))
+                if (fwrite(buffer, 1, n, out) != n) { copied = 0; break; }
+            if (ferror(in) || fflush(out) || fsync(fd)) copied = 0;
+            if (fclose(out)) copied = 0;
+        } else if (fd >= 0) close(fd);
+        fclose(in);
+        if (copied && lstat(to, &st) && errno == ENOENT)
+            copied = rename(temp, to) == 0;
+        else copied = 0;
+        if (fd >= 0) unlink(temp);
+        if (!copied) ok = -1;
+    }
+    closedir(dir);
+    return ok;
+}
+
+static int prepare_library(void)
+{
+    if (file_mkdir_parents(ROM_ROOT) || file_mkdir_parents(DATA_ROOT "/saves")) return -1;
+    const char *marker = DATA_ROOT "/.shared-library-imported";
+    if (!access(marker, F_OK)) return 0;
+    int ok = 0;
+    if (import_tree(CARD_ROOT "/games", ROM_ROOT)) ok = -1;
+    if (import_tree(CARD_ROOT "/saves", DATA_ROOT "/saves")) ok = -1;
+    if (import_tree("/mnt/mmc/.emuhub/emus/playdate/games", ROM_ROOT)) ok = -1;
+    if (import_tree("/mnt/mmc/.emuhub/emus/playdate/saves", DATA_ROOT "/saves")) ok = -1;
+    if (ok) return -1;
+    int fd = open(marker, O_CREAT | O_EXCL | O_WRONLY, 0644);
+    if (fd < 0) return -1;
+    int rc = fsync(fd);
+    close(fd);
+    return rc;
+}
+
 int card_run(void)
 {
+    if (prepare_library()) {
+        card_log("Library migration", "Incomplete; original files retained. Check SD card free space.");
+        return 1;
+    }
     /* Start a fresh log: anything below is why the app could not start. */
-    FILE *log = fopen(CARD_ROOT "/last-error.txt", "w");
+    FILE *log = fopen(DATA_ROOT "/last-error.txt", "w");
     if (log) {
         fprintf(log, "Build: %s\nStarted as uid %d\n", Q2_BUILD_ID, (int)getuid());
         fclose(log);
