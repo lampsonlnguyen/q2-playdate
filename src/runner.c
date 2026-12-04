@@ -346,7 +346,7 @@ static int initialization_traceback(lua_State *lua)
     const char *message = lua_tostring(lua, 1);
     luaL_traceback(lua, lua, message ? message : "Lua initialization failed", 1);
     fprintf(stderr, "q2-playdate initialization:\n%s\n", lua_tostring(lua, -1));
-    FILE *log = fopen(CARD_ROOT "/last-error.txt", "a");
+    FILE *log = fopen(DATA_ROOT "/last-error.txt", "a");
     if (log) {
         fprintf(log, "%s\n", lua_tostring(lua, -1));
         fclose(log);
