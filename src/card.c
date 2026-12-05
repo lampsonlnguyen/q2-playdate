@@ -1841,9 +1841,11 @@ static int import_tree(const char *src, const char *dst)
 static int prepare_library(void)
 {
     if (file_mkdir_parents(ROM_ROOT) || file_mkdir_parents(DATA_ROOT "/saves")) return -1;
-    const char *marker = DATA_ROOT "/.shared-library-imported";
+    const char *marker = DATA_ROOT "/.emuhub-library-imported";
     if (!access(marker, F_OK)) return 0;
     int ok = 0;
+    if (import_tree("/mnt/mmc/ROMs/playdate", ROM_ROOT)) ok = -1;
+    if (import_tree("/mnt/mmc/q2-playdate/saves", DATA_ROOT "/saves")) ok = -1;
     if (import_tree(CARD_ROOT "/games", ROM_ROOT)) ok = -1;
     if (import_tree(CARD_ROOT "/saves", DATA_ROOT "/saves")) ok = -1;
     if (import_tree("/mnt/mmc/.emuhub/emus/playdate/games", ROM_ROOT)) ok = -1;
