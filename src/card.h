@@ -7,10 +7,10 @@
 #endif
 
 #ifndef ROM_ROOT
-#define ROM_ROOT "/mnt/mmc/ROMs/playdate"
+#define ROM_ROOT "/mnt/mmc/.emuhub/ROMs/playdate"
 #endif
 #ifndef DATA_ROOT
-#define DATA_ROOT "/mnt/mmc/q2-playdate"
+#define DATA_ROOT "/mnt/mmc/.emuhub/q2-playdate"
 #endif
 
 enum {
