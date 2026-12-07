@@ -98,9 +98,9 @@ build/collisions_lua.h: src/collisions.lua tools/embed_lua.py
 NATIVE_SOURCES := src/native.c src/native_table.c src/native_api.c src/native_gfx.c src/native_sprite.c src/native_sound.c src/native_lua.c src/native_json.c
 NATIVE_HEADERS := src/native.h src/native_api.h src/native_table.h src/native_lua.h src/video.h
 
-$(BUILD)/q2-playdate: src/runner.c src/card.c src/card.h src/bundle.h src/file.c src/file.h src/image.c src/image.h src/system_font.c src/picker.c src/picker.h src/video.c src/video.h src/lua_sound.c src/sound.h src/runtime.c src/runtime.h src/itch.c src/itch.h $(NATIVE_SOURCES) $(NATIVE_HEADERS) build/json_lua.h build/collisions_lua.h Makefile $(LUA_DIR)/.pinned $(TINYALSA_DIR)/.pinned $(MINIMP3_DIR)/.pinned $(UNICORN_BUILD)/.built $(Q2_DEPS)
+$(BUILD)/q2-playdate: src/runner.c src/card.c src/card.h src/bundle.h src/file.c src/file.h src/image.c src/image.h src/system_font.c src/picker.c src/picker.h src/video.c src/video.h src/lua_sound.c src/sound.h src/runtime.c src/runtime.h src/itch.c src/itch.h src/launch_anim.c src/launch_anim.h $(NATIVE_SOURCES) $(NATIVE_HEADERS) build/json_lua.h build/collisions_lua.h Makefile $(LUA_DIR)/.pinned $(TINYALSA_DIR)/.pinned $(MINIMP3_DIR)/.pinned $(UNICORN_BUILD)/.built $(Q2_DEPS)
 	mkdir -p $(BUILD)
-	$(CC) $(CPPFLAGS) $(Q2_CPPFLAGS) $(CFLAGS) -DQ2_BUILD_ID='"$(BUILD_ID)"' -Ibuild -I$(LUA_DIR) -I$(TINYALSA_DIR)/include -I$(UNICORN_SRC)/include -I$(MINIMP3_DIR) $(LDFLAGS) -o $@ src/runner.c src/card.c src/file.c src/image.c src/system_font.c src/picker.c src/video.c src/lua_sound.c src/runtime.c src/itch.c $(NATIVE_SOURCES) $(TINYALSA_SOURCES) $(LUA_SOURCES) \
+	$(CC) $(CPPFLAGS) $(Q2_CPPFLAGS) $(CFLAGS) -DQ2_BUILD_ID='"$(BUILD_ID)"' -Ibuild -I$(LUA_DIR) -I$(TINYALSA_DIR)/include -I$(UNICORN_SRC)/include -I$(MINIMP3_DIR) $(LDFLAGS) -o $@ src/runner.c src/card.c src/file.c src/image.c src/system_font.c src/picker.c src/video.c src/lua_sound.c src/runtime.c src/itch.c src/launch_anim.c $(NATIVE_SOURCES) $(TINYALSA_SOURCES) $(LUA_SOURCES) \
 		-Wl,--start-group $(UNICORN_LIBS) -Wl,--end-group -lm -lz -pthread $(UNICORN_EXTRA_LIBS)
 
 build/luac: Makefile $(LUA_DIR)/.pinned
@@ -110,7 +110,12 @@ build/host/image-test: tests/image_test.c src/image.c src/image.h Makefile $(LUA
 	mkdir -p build/host
 	$(HOST_CC) $(CFLAGS) -Isrc -I$(LUA_DIR) -o $@ tests/image_test.c src/image.c src/system_font.c $(LUA_SOURCES) -lm -lz
 
-check: all build/luac build/host/image-test
+build/host/launch-anim-test: tests/launch_anim_test.c src/launch_anim.c src/launch_anim.h Makefile
+	mkdir -p build/host
+	$(HOST_CC) $(CFLAGS) -Isrc -o $@ tests/launch_anim_test.c src/launch_anim.c -lz
+
+check: all build/luac build/host/image-test build/host/launch-anim-test
+	build/host/launch-anim-test assets/launch.q2la
 	python3 tests/smoke.py build/luac $(BUILD)/q2-playdate $(RUNNER)
 	python3 tests/image_check.py build/host/image-test
 	python3 tests/image_smoke.py build/luac $(BUILD)/q2-playdate $(RUNNER)
@@ -128,6 +133,11 @@ $(BUILD)/q2-playdate-itch: $(wildcard itch/*.go) itch/go.mod itch/go.sum
 	cd itch && CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat $(GO) build -buildvcs=false -trimpath -ldflags="-s -w" -o "$(abspath $@)" .
 	python3 tools/mark-nan2008.py $@
 
+.PHONY: launch-anim
+# Remake the launch animation from assets/launch.gif (needs Pillow).
+launch-anim:
+	python3 tools/launch_anim.py assets/launch.gif assets/launch.q2la
+
 .PHONY: check-itch
 check-itch:
 	cd itch && export CGO_ENABLED=0 && $(GO) vet ./... && $(GO) test ./...
@@ -143,12 +153,12 @@ $(SDK_PDC):
 	mv "$@.tmp" "$@"
 	rm -f "$@.tar.gz"
 
-card: $(BUILD)/q2-playdate $(BUILD)/q2-playdate-itch $(PDC_DEP) icon.png icon-40.png pane.png
+card: $(BUILD)/q2-playdate $(BUILD)/q2-playdate-itch $(PDC_DEP) icon.png icon-40.png pane.png assets/launch.q2la
 	@test -n "$(Q2_SYSROOT)" || { echo "card needs the Q2 build: set Q2_SYSROOT (tools/q2-sysroot.sh)"; exit 1; }
 	llvm-readelf -h $< | grep -q 'Machine:.*MIPS'
 	llvm-readelf -h $< | grep -q nan2008
 	mkdir -p $(BUILD)/card/.playdate/games
-	cp $(BUILD)/q2-playdate $(BUILD)/q2-playdate-itch q2app LICENSE icon.png icon-40.png pane.png $(BUILD)/card/.playdate/
+	cp $(BUILD)/q2-playdate $(BUILD)/q2-playdate-itch q2app LICENSE icon.png icon-40.png pane.png assets/launch.q2la $(BUILD)/card/.playdate/
 	cp $(LUA_DIR)/doc/readme.html $(BUILD)/card/.playdate/Lua-license.html
 	cp "$(Q2_CA_BUNDLE)" $(BUILD)/card/.playdate/itch-ca.pem
 	cp itch/NOTICE itch/NextUI-Itchio-Pak-LICENSE itch/COPYING $(BUILD)/card/.playdate/
@@ -161,7 +171,7 @@ card: $(BUILD)/q2-playdate $(BUILD)/q2-playdate-itch $(PDC_DEP) icon.png icon-40
 	cp licenses/DejaVu-LICENSE.txt $(BUILD)/card/.playdate/
 	"$(PDC)" demo $(BUILD)/card/.playdate/demo.pdx
 	"$(PDC)" demos/save-tone $(BUILD)/card/.playdate/games/Save-and-Tone.pdx
-	cd $(BUILD)/card && rm -f ../q2-playdate-card.zip && zip -q -r ../q2-playdate-card.zip .playdate/q2app .playdate/icon.png .playdate/icon-40.png .playdate/pane.png .playdate/q2-playdate .playdate/q2-playdate-itch .playdate/itch-ca.pem .playdate/NOTICE .playdate/NextUI-Itchio-Pak-LICENSE .playdate/COPYING .playdate/Go-license.txt .playdate/x-net-license.txt .playdate/LICENSE .playdate/Lua-license.html .playdate/TinyALSA-license.txt .playdate/Unicorn-COPYING.txt .playdate/Unicorn-COPYING.LGPL2.txt .playdate/Unicorn-COPYING_GLIB.txt .playdate/DejaVu-LICENSE.txt .playdate/demo.pdx .playdate/games/
+	cd $(BUILD)/card && rm -f ../q2-playdate-card.zip && zip -q -r ../q2-playdate-card.zip .playdate/q2app .playdate/icon.png .playdate/icon-40.png .playdate/pane.png .playdate/launch.q2la .playdate/q2-playdate .playdate/q2-playdate-itch .playdate/itch-ca.pem .playdate/NOTICE .playdate/NextUI-Itchio-Pak-LICENSE .playdate/COPYING .playdate/Go-license.txt .playdate/x-net-license.txt .playdate/LICENSE .playdate/Lua-license.html .playdate/TinyALSA-license.txt .playdate/Unicorn-COPYING.txt .playdate/Unicorn-COPYING.LGPL2.txt .playdate/Unicorn-COPYING_GLIB.txt .playdate/DejaVu-LICENSE.txt .playdate/demo.pdx .playdate/games/
 
 .PHONY: native-probe check-native
 native-probe: $(BUILD)/native-probe $(BUILD)/native.pdx/pdex.bin

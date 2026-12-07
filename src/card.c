@@ -12,6 +12,7 @@
 #include "native_lua.h"
 #include "video.h"
 #include "runtime.h"
+#include "launch_anim.h"
 #include "lauxlib.h"
 
 #include <errno.h>
@@ -1447,7 +1448,20 @@ static uint32_t screen_color(uint8_t picture[SOURCE_HEIGHT][SOURCE_WIDTH],
     return 0;
 }
 
-static void display_frame(Display *display, uint8_t picture[SOURCE_HEIGHT][SOURCE_WIDTH], int game)
+typedef struct {
+    uint8_t (*picture)[SOURCE_WIDTH];
+    int game;
+} FrameSource;
+
+static uint32_t frame_color(void *context, int x, int y)
+{
+    FrameSource *source = context;
+    return screen_color(source->picture, x, y, source->game);
+}
+
+/* Draw the 375 x 320 view, one colour per pixel, into the back page and
+ * show it. */
+static void display_paint(Display *display, uint32_t (*color)(void *, int, int), void *context)
 {
     size_t stride = display->stride;
     unsigned page = display->can_pan ? display->page_rows - display->visible : display->visible;
@@ -1457,8 +1471,8 @@ static void display_frame(Display *display, uint8_t picture[SOURCE_HEIGHT][SOURC
     for (unsigned row = 0; row < display->page_rows; row++) {
         uint32_t *line = pixels + row * stride;
         for (unsigned col = 0; col < columns; col++)
-            line[col] = 0xff000000u | screen_color(picture,
-                display->portrait ? row : col, display->portrait ? SCREEN_HEIGHT - 1 - col : row, game);
+            line[col] = 0xff000000u | color(context,
+                display->portrait ? row : col, display->portrait ? SCREEN_HEIGHT - 1 - col : row);
     }
     if (!display->can_pan)
         return;
@@ -1473,6 +1487,85 @@ static void display_frame(Display *display, uint8_t picture[SOURCE_HEIGHT][SOURC
         for (unsigned row = 0; row < display->page_rows; row++)
             memcpy(visible + row * stride, pixels + row * stride, columns * sizeof *pixels);
     }
+}
+
+static void display_frame(Display *display, uint8_t picture[SOURCE_HEIGHT][SOURCE_WIDTH], int game)
+{
+    FrameSource source = {picture, game};
+    display_paint(display, frame_color, &source);
+}
+
+static uint32_t anim_color(void *context, int x, int y)
+{
+    return launch_anim_pixel(context, x, y);
+}
+
+/* The launch animation: .emuhub/q2-playdate/launch.q2la if the player
+ * made their own (tools/launch_anim.py), else the one beside the program.
+ * .emuhub/q2-playdate/launch-off turns it off. Loaded once. */
+static LaunchAnim *launch_animation(void)
+{
+    static int tried;
+    static LaunchAnim *anim;
+    if (tried)
+        return anim;
+    tried = 1;
+    if (access(DATA_ROOT "/launch-off", F_OK) == 0)
+        return NULL;
+    anim = launch_anim_load(DATA_ROOT "/launch.q2la");
+    if (anim)
+        return anim;
+    char path[512];
+    ssize_t length = readlink("/proc/self/exe", path, sizeof path - 16);
+    if (length > 0) {
+        path[length] = '\0';
+        char *slash = strrchr(path, '/');
+        if (slash) {
+            strcpy(slash + 1, "launch.q2la");
+            anim = launch_anim_load(path);
+        }
+    }
+    return anim;
+}
+
+/* Play the launch animation before a game opens. Any key or tap skips it;
+ * Return cancels the launch. 0: open the game, 1: cancelled, -1: the
+ * input socket failed. */
+static int play_launch(int fd, Display *display)
+{
+    LaunchAnim *anim = launch_animation();
+    int count = launch_anim_frames(anim);
+    for (int i = 0; i < count; i++) {
+        int64_t shown = now_ms();
+        if (launch_anim_decode(anim, i) != 0)
+            return 0;
+        display_paint(display, anim_color, anim);
+        int64_t until = shown + launch_anim_delay(anim, i);
+        for (;;) {
+            int64_t remaining = until - now_ms();
+            if (remaining <= 0)
+                break;
+            struct pollfd input = {.fd = fd, .events = POLLIN};
+            int ready = poll(&input, 1, (int)remaining);
+            if (ready < 0 && errno == EINTR)
+                continue;
+            if (ready < 0 || (ready > 0 && !(input.revents & POLLIN)))
+                return -1;
+            if (!ready)
+                break;
+            char message[64], type;
+            int value, axis;
+            ssize_t length = recv(fd, message, sizeof message - 1, 0);
+            if (length <= 0)
+                continue;
+            message[length] = '\0';
+            if (sscanf(message, "k %c %d", &type, &value) == 2 && type == 'u')
+                return value == BACK_KEY ? 1 : 0;
+            if (sscanf(message, "t %c %d %d", &type, &value, &axis) == 3 && type == 'u')
+                return 0;
+        }
+    }
+    return 0;
 }
 
 static void present_browser(void *context, uint8_t picture[PICKER_HEIGHT][PICKER_WIDTH])
@@ -1727,6 +1820,17 @@ static int run_library(int fd, Display *display)
                 picker.selected = picker.count - 1;
             wheel = 0;
             back_since = -1;
+        }
+        if (launch) {
+            int skip = play_launch(fd, display);
+            if (skip < 0) {
+                result = 1;
+                break;
+            }
+            if (skip > 0) {
+                back_since = -1;
+                launch = 0;
+            }
         }
         if (launch) {
             char path[512];

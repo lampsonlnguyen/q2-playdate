@@ -23,6 +23,18 @@ If the app does not start or a game fails, read `.emuhub/q2-playdate/last-error.
 
 The in-game menu offers Resume, Game Library, and Exit to Q2 Pod; C games get the pause and resume events. The 400 × 240 game picture scales to 320 × 192 with centred bilinear smoothing and is drawn 90° clockwise on the 320 × 375 panel, as q2-pico8 does.
 
+## Launch animation
+
+Opening a game first plays a short animation (`launch.q2la` beside the program, about 3 seconds). Any key or tap skips it; **Return** cancels the launch and stays in the library.
+
+To use your own, make a `.q2la` from a GIF and put it at `.emuhub/q2-playdate/launch.q2la`; it replaces the built-in one and survives updates:
+
+```sh
+python3 tools/launch_anim.py my-animation.gif launch.q2la
+```
+
+The GIF's top-left pixel is taken as its backdrop: the part that moves or differs from it is cropped and scaled to fit the 375 × 320 screen, and the rest is filled with that colour. An empty file named `.emuhub/q2-playdate/launch-off` turns the animation off. The built-in one is made from `assets/launch.gif` with `make launch-anim`.
+
 ## C games
 
 A C game's `pdex.bin` is loaded at the Playdate's addresses, relocated, and run as Cortex-M7 Thumb code in Unicorn. API calls land on an unmapped trap page; the player decodes the arguments with the ARM hard-float calling convention (floats and `PDRect` in VFP registers, variadic calls in core registers) and answers them on the host. Implemented:
