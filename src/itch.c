@@ -3,6 +3,7 @@
 #include "itch.h"
 #include "card.h"
 #include "library.h"
+#include "pad.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -171,8 +172,9 @@ static void draw(const Browser *browser, uint32_t *view, unsigned tick)
     library_draw_store(view, &store);
 }
 
-void itch_browse(int input, ItchPresent present, void *context)
+void itch_browse(int input, int pad, ItchPresent present, void *context)
 {
+    Pad gamepad = {0};
     static Browser browser;
     static uint32_t view[VIEW_W * VIEW_H];
     unsigned tick = 0, drawn = ~0u;
@@ -204,13 +206,36 @@ void itch_browse(int input, ItchPresent present, void *context)
             drawn = state;
         }
 
-        struct pollfd event = {.fd = input, .events = POLLIN};
-        int ready = poll(&event, 1, 50);
+        struct pollfd event[2] = {{.fd = input, .events = POLLIN}, {.fd = pad, .events = POLLIN}};
+        int ready = poll(event, pad >= 0 ? 2 : 1, 50);
         if (ready < 0 && errno == EINTR)
             continue;
-        if (ready < 0 || (ready > 0 && !(event.revents & POLLIN)))
+        if (ready < 0 || (event[0].revents & (POLLERR | POLLHUP | POLLNVAL)))
             break;
         if (!ready)
+            continue;
+        if (pad >= 0 && (event[1].revents & POLLIN)) {
+            /* A controller: D-pad or stick to choose, A to download or
+             * turn the page, B to go back (or cancel). */
+            char line[96];
+            ssize_t n = recv(pad, line, sizeof line - 1, 0);
+            Pad before = gamepad;
+            if (n > 0 && (line[n] = 0, pad_parse(&gamepad, line))) {
+                unsigned down = (gamepad.buttons | pad_directions(&gamepad)) &
+                                ~(before.buttons | pad_directions(&before));
+                if (down & PAD_B)
+                    break;
+                if (!browser.pid) {
+                    if (down & (PAD_UP | PAD_LEFT))
+                        move(&browser, -1);
+                    if (down & (PAD_DOWN | PAD_RIGHT))
+                        move(&browser, 1);
+                    if (down & PAD_A)
+                        choose(&browser);
+                }
+            }
+        }
+        if (!(event[0].revents & POLLIN))
             continue;
         char packet[64];
         ssize_t bytes = recv(input, packet, sizeof packet - 1, 0);

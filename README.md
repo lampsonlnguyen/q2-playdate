@@ -12,18 +12,37 @@ Download `q2-playdate-card.zip` from the latest successful **Build Q2 Playdate**
 
 If the app does not start or a game fails, read `.emuhub/q2-playdate/last-error.txt` on the card: start-up failures (framebuffer, input socket, user id) and game errors are written there. `.emuhub/q2-playdate/last-run.txt` records frame timing and peak memory.
 
+### Touch controls
+
+In a game the picture sits at the top of the screen in a bezel, with Playdate controls below it, drawn in the Q2 Pod theme: a **D-pad** (eight ways; slide your finger to change direction), **B** and **A** placed as on the Playdate, the **crank** (put a finger on the dial and turn it; its yellow handle shows where the crank points), and **Menu** for the pause menu. The Q2 reports one touch at a time, so two touch controls can't be held together; the Q2's own buttons and wheel work alongside them.
+
 | Q2 control | Library | In a game |
 | --- | --- | --- |
 | Wheel | Browse covers | Crank |
 | Previous / Next | Browse covers | Left / Right |
 | Return / Play-Pause | Exit / Get Games | Up / Down |
 | Centre | Open selected game | A |
-| Touch | Swipe, tap side covers, tap the centre cover to play, or tap Get Games | B or menu |
+| Touch | Swipe, tap side covers, tap the centre cover to play, or tap Get Games | D-pad, A, B, crank, Menu |
 | Hold Return | Exit | Exit |
+
+### Bluetooth controllers
+
+Like the N64 and PS1 apps, Playdate takes a Bluetooth gamepad through Q2 Pod's **Devices** app (the App Store installs it with Playdate, `needs=devices`). Pair an Xbox controller (or another Bluetooth Classic gamepad) in **System settings → Bluetooth**. When you press a button on it, the touch controls hide and the picture moves to the middle of the screen. They come back when the controller disconnects or you touch the screen.
+
+| Controller | Playdate |
+| --- | --- |
+| D-pad, left stick | D-pad |
+| A, Y | A |
+| B, X | B |
+| Right stick | Crank: the crank turns to where the stick points, like holding its handle |
+| RT / LT | Wind the crank forward / back (harder pull, faster) |
+| Menu, View, Xbox button | Pause menu |
+
+In the library the D-pad or stick browses, A plays and Menu or Y opens Get Games. In the pause menu the D-pad moves, A chooses and B or Menu resumes. In Get Games the D-pad moves, A downloads and B goes back. A or B dismisses an error.
 
 The library is drawn in colour in the Q2 Pod theme (Light Mode too), like the N64 and PS1 players: a Cover Flow of each game's launcher card on a Playdate-screen frame (silver paper, dark ink, a bezel ringed in the theme's accent when selected), side covers smaller and faded, sliding as you browse, with the game's name and author from `pdxinfo` below, position dots, and the controls along the bottom. A game without a launcher card shows its name on the screen instead.
 
-The in-game menu (tap the menu icon) is a themed panel over the same background: Resume, Game Library, Exit to Q2 Pod, then up to three of the game's own System-menu items. Choose with the wheel or Previous/Next and press **Centre**, or tap a row; **Return** resumes. C games get the pause and resume events. A game error opens a themed panel with the message and the build; **Centre**, **Return** or a tap dismisses it. The 400 × 240 game picture scales to 320 × 192 with centred bilinear smoothing and is drawn 90° clockwise on the 320 × 375 panel, as q2-pico8 does.
+The in-game menu (tap **Menu**, or a controller's Menu button) is a themed panel over the same background: Resume, Game Library, Exit to Q2 Pod, then up to three of the game's own System-menu items. Choose with the wheel or Previous/Next and press **Centre**, or tap a row; **Return** resumes. C games get the pause and resume events. A game error opens a themed panel with the message and the build; **Centre**, **Return** or a tap dismisses it. The 400 × 240 game picture scales to 320 × 192 with centred bilinear smoothing and is drawn 90° clockwise on the 320 × 375 panel, as q2-pico8 does.
 
 ## Launch animation
 

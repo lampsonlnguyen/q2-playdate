@@ -679,3 +679,91 @@ int library_hit_store(int x, int y)
     int row = (y - STORE_TOP - 4) / STORE_ROW_H;
     return row < STORE_ROWS ? row : -1;
 }
+
+/* ---- in-game controls ---------------------------------------------------- */
+
+static void disc(uint32_t *view, double cx, double cy, double r, uint32_t colour, unsigned alpha)
+{
+    for (int y = (int)(cy - r - 1); y <= (int)(cy + r + 1); y++)
+        for (int x = (int)(cx - r - 1); x <= (int)(cx + r + 1); x++) {
+            double d = sqrt((x + 0.5 - cx) * (x + 0.5 - cx) + (y + 0.5 - cy) * (y + 0.5 - cy)) - r;
+            if (d < 0.5)
+                blend(view, x, y, colour, d <= -0.5 ? alpha : (unsigned)(alpha * (0.5 - d)));
+        }
+}
+
+/* A small arrow pointing (dx, dy) at (cx, cy). */
+static void arrow(uint32_t *view, int cx, int cy, int dx, int dy, uint32_t colour)
+{
+    for (int i = 0; i < 6; i++)
+        for (int j = -i; j <= i; j++) {
+            int along = 3 - i;
+            int x = cx + dx * along + (dx ? 0 : j), y = cy + dy * along + (dy ? 0 : j);
+            blend(view, x, y, colour, 255);
+        }
+}
+
+void library_draw_controls(uint32_t *view, const ControlsView *c)
+{
+    ensure_theme();
+    memcpy(view, backdrop, sizeof backdrop);
+    /* the picture's bezel */
+    round_rect(view, CTRL_GAME_X - 6 + 2, c->game_top - 6 + 4, CTRL_GAME_W + 12, CTRL_GAME_H + 12, 10,
+               0x000000, theme.light ? 40 : 80);
+    round_rect(view, CTRL_GAME_X - 6, c->game_top - 6, CTRL_GAME_W + 12, CTRL_GAME_H + 12, 10, BEZEL, 255);
+    if (!c->touch) {
+        text(view, "Controller:  Menu pauses  -  right stick or triggers crank", VIEW_W / 2,
+             c->game_top + CTRL_GAME_H + 22, theme.text, 70, 1, VIEW_W - 20);
+        return;
+    }
+    uint32_t body = theme.light ? launch_mix(theme.box, 0x000000, 40) : launch_mix(theme.box, 0xffffff, 46);
+    uint32_t mark = theme.light ? launch_mix(theme.box, 0x000000, 150) : launch_mix(theme.box, 0xffffff, 170);
+
+    /* D-pad: a cross whose pressed arms light in the accent. */
+    int h = CTRL_ARM / 2, R = CTRL_PAD_R;
+    round_rect(view, CTRL_PAD_X - R + 1, CTRL_PAD_Y - h + 3, 2 * R, CTRL_ARM, 7, 0x000000, 50);
+    round_rect(view, CTRL_PAD_X - h + 1, CTRL_PAD_Y - R + 3, CTRL_ARM, 2 * R, 7, 0x000000, 50);
+    round_rect(view, CTRL_PAD_X - R, CTRL_PAD_Y - h, 2 * R, CTRL_ARM, 7, body, 255);
+    round_rect(view, CTRL_PAD_X - h, CTRL_PAD_Y - R, CTRL_ARM, 2 * R, 7, body, 255);
+    struct { unsigned bit; int x, y, w, hh, dx, dy; } arms[] = {
+        {CTRL_LEFT, CTRL_PAD_X - R, CTRL_PAD_Y - h, R - h, CTRL_ARM, -1, 0},
+        {CTRL_RIGHT, CTRL_PAD_X + h, CTRL_PAD_Y - h, R - h, CTRL_ARM, 1, 0},
+        {CTRL_UP, CTRL_PAD_X - h, CTRL_PAD_Y - R, CTRL_ARM, R - h, 0, -1},
+        {CTRL_DOWN, CTRL_PAD_X - h, CTRL_PAD_Y + h, CTRL_ARM, R - h, 0, 1},
+    };
+    for (int i = 0; i < 4; i++) {
+        int on = (c->held & arms[i].bit) != 0;
+        if (on)
+            round_rect(view, arms[i].x, arms[i].y, arms[i].w, arms[i].hh, 7, theme.pick, 255);
+        arrow(view, arms[i].x + arms[i].w / 2, arms[i].y + arms[i].hh / 2, arms[i].dx, arms[i].dy,
+              on ? 0xffffff : mark);
+    }
+    disc(view, CTRL_PAD_X, CTRL_PAD_Y, 7, theme.light ? launch_mix(body, 0x000000, 30) : launch_mix(body, 0x000000, 60), 255);
+
+    /* B and A, as on the Playdate: B to the left, A higher on the right. */
+    struct { unsigned bit; int x, y; const char *label; } buttons[] = {
+        {CTRL_B, CTRL_B_X, CTRL_B_Y, "B"}, {CTRL_A, CTRL_A_X, CTRL_A_Y, "A"}};
+    for (int i = 0; i < 2; i++) {
+        int on = (c->held & buttons[i].bit) != 0;
+        disc(view, buttons[i].x + 1, buttons[i].y + 3, CTRL_BTN_R, 0x000000, 50);
+        disc(view, buttons[i].x, buttons[i].y, CTRL_BTN_R, on ? theme.pick : body, 255);
+        text(view, buttons[i].label, buttons[i].x, buttons[i].y - 9, on ? 0xffffff : theme.title, 120, 1, 0);
+    }
+
+    /* The crank: a dial with the Playdate's yellow handle at its angle. */
+    double a = c->crank * 3.14159265358979 / 180.0;
+    double kx = CTRL_CRANK_X + sin(a) * (CTRL_CRANK_R - 7), ky = CTRL_CRANK_Y - cos(a) * (CTRL_CRANK_R - 7);
+    disc(view, CTRL_CRANK_X + 1, CTRL_CRANK_Y + 3, CTRL_CRANK_R, 0x000000, 50);
+    disc(view, CTRL_CRANK_X, CTRL_CRANK_Y, CTRL_CRANK_R, body, 255);
+    disc(view, CTRL_CRANK_X, CTRL_CRANK_Y, CTRL_CRANK_R - 3, launch_mix(body, theme.box, 110), 255);
+    for (double t = 0; t <= 1.0; t += 0.04)
+        disc(view, CTRL_CRANK_X + (kx - CTRL_CRANK_X) * t, CTRL_CRANK_Y + (ky - CTRL_CRANK_Y) * t, 2, mark, 255);
+    disc(view, CTRL_CRANK_X, CTRL_CRANK_Y, 4, mark, 255);
+    disc(view, kx, ky, 6, 0xffc500, 255);
+
+    /* Menu */
+    round_rect(view, CTRL_MENU_X, CTRL_MENU_Y, CTRL_MENU_W, CTRL_MENU_H, 12,
+               c->menu_down ? theme.pick : body, 255);
+    text(view, "Menu", CTRL_MENU_X + CTRL_MENU_W / 2, CTRL_MENU_Y + 5,
+         c->menu_down ? 0xffffff : theme.title, 78, 1, 0);
+}

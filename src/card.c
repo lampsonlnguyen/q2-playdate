@@ -14,6 +14,7 @@
 #include "runtime.h"
 #include "launch_anim.h"
 #include "library.h"
+#include "pad.h"
 #include "compat_lua.h"
 #include "lauxlib.h"
 
@@ -39,10 +40,8 @@
 
 enum {
     SOURCE_WIDTH = 400, SOURCE_HEIGHT = 240,
-    /* Coordinates within the centered game-width region. */
-    MENU_X = 39 - GAME_LEFT, MENU_Y = GAME_TOP / 2 - 12,
-    B_X = 62 - GAME_LEFT, B_Y = GAME_TOP + GAME_HEIGHT + GAME_TOP / 2 - 8,
     COLOR_BLACK = 0, COLOR_WHITE = 1,
+    TOUCH_NONE = 0, TOUCH_DPAD, TOUCH_A, TOUCH_B, TOUCH_CRANK, TOUCH_MENU,
     BACK_KEY = 170, PLAY_KEY = 171, CENTRE_KEY = 218,
     LEFT = 1, RIGHT = 2, UP = 4, DOWN = 8, B = 16, A = 32
 };
@@ -113,7 +112,20 @@ static int update_game(lua_State *lua);
  * not taken yet), and a game's exitToLauncher. */
 static double crank_frame;
 static int exit_requested;
-static unsigned physical, touch, pressed, released;
+static unsigned physical, touch, pad_held, pressed, released;
+/* The buttons held: the Q2's keys, touch controls and a controller. */
+#define HELD() (physical | touch | pad_held)
+/* Where the crank's handle is drawn (degrees, clockwise from up). */
+static double crank_shown;
+
+static void add_crank(double degrees)
+{
+    crank_change += degrees;
+    crank_frame += degrees;
+    crank_shown = fmod(crank_shown + degrees, 360.0);
+    if (crank_shown < 0)
+        crank_shown += 360.0;
+}
 
 /* The screen drawing target, rebuilt whenever the scale changes. */
 static void gfx_use_screen(void)
@@ -272,9 +284,9 @@ static int clamp(int64_t value, int limit)
 
 static void set_buttons(unsigned *source, unsigned state)
 {
-    unsigned before = physical | touch;
+    unsigned before = HELD();
     *source = state;
-    unsigned after = physical | touch;
+    unsigned after = HELD();
     pressed |= after & ~before;
     released |= before & ~after;
 }
@@ -315,7 +327,7 @@ static unsigned check_button(lua_State *lua, int index)
 static int button_pressed(lua_State *lua)
 {
     unsigned mask = check_button(lua, 1);
-    lua_pushboolean(lua, ((physical | touch) & mask) != 0);
+    lua_pushboolean(lua, ((HELD()) & mask) != 0);
     return 1;
 }
 
@@ -1521,7 +1533,7 @@ int card_lua_step(lua_State *lua, unsigned buttons, double crank, char *error, s
     set_buttons(&physical, buttons);
     crank_change += crank;
     crank_frame += crank;
-    native_game_lua_frame(physical | touch, (float)crank);
+    native_game_lua_frame(HELD(), (float)crank);
     lua_pushcfunction(lua, traceback_handler);
     lua_pushcfunction(lua, update_game);
     int result = 0;
@@ -1662,14 +1674,38 @@ static void init_scale_samples(void)
     scale_ready = 1;
 }
 
+/* In a game: the touch controls round the picture (src/library.c), and
+ * where the picture sits (lower with a controller, centred). */
+static uint32_t controls_view[VIEW_W * VIEW_H];
+static int game_top = CTRL_TOP_TOUCH;
+static int pad_in_use, menu_down;
+
+static void update_controls(void)
+{
+    static ControlsView drawn;
+    static int ready;
+    ControlsView now = {.touch = !pad_in_use, .game_top = pad_in_use ? CTRL_TOP_PAD : CTRL_TOP_TOUCH,
+                        .held = HELD(), .crank = floor(crank_shown / 3) * 3, .menu_down = menu_down};
+    if (!now.touch)
+        now.held = 0, now.crank = 0;
+    game_top = now.game_top;
+    if (ready && memcmp(&now, &drawn, sizeof now) == 0)
+        return;
+    library_draw_controls(controls_view, &now);
+    drawn = now;
+    ready = 1;
+}
+
 static uint32_t screen_color(uint8_t picture[SOURCE_HEIGHT][SOURCE_WIDTH],
                              int x, int y, int game)
 {
+    int vx = x;
+    int top = game ? game_top : GAME_TOP;
     x -= GAME_LEFT;
-    if (x >= 0 && x < GAME_WIDTH && y >= GAME_TOP && y < GAME_TOP + GAME_HEIGHT) {
+    if (x >= 0 && x < GAME_WIDTH && y >= top && y < top + GAME_HEIGHT) {
         if (!scale_ready)
             init_scale_samples();
-        ScaleSample col = scale_cols[x], row = scale_rows[y - GAME_TOP];
+        ScaleSample col = scale_cols[x], row = scale_rows[y - top];
         const uint8_t *top = picture[row.pixel], *bottom = picture[row.pixel + 1];
         unsigned upper = top[col.pixel] * (256u - col.weight) +
                          top[col.pixel + 1] * col.weight;
@@ -1679,13 +1715,8 @@ static uint32_t screen_color(uint8_t picture[SOURCE_HEIGHT][SOURCE_WIDTH],
         unsigned grey = 255 - ((ink * 255) >> 8);
         return grey * 0x010101u;
     }
-    if (game && x >= MENU_X && x < MENU_X + 44 && y >= MENU_Y && y < MENU_Y + 24 && (y - MENU_Y) % 9 < 3)
-        return 0xffffff;
-    if (game && x >= B_X && x < B_X + 12 && y >= B_Y && y < B_Y + 20) {
-        static const unsigned glyph[] = {6, 5, 6, 5, 6};
-        if (glyph[(y - B_Y) / 4] & (4u >> ((x - B_X) / 4)))
-            return 0xffffff;
-    }
+    if (game)
+        return controls_view[y * VIEW_W + vx];
     return 0;
 }
 
@@ -1732,6 +1763,8 @@ static void display_paint(Display *display, uint32_t (*color)(void *, int, int),
 
 static void display_frame(Display *display, uint8_t picture[SOURCE_HEIGHT][SOURCE_WIDTH], int game)
 {
+    if (game)
+        update_controls();
     FrameSource source = {picture, game};
     display_paint(display, frame_color, &source);
 }
@@ -2090,6 +2123,14 @@ int card_library_preview(const char *outdir, int selected, int count, char **bun
     library_draw_store(view, &store);
     snprintf(path, sizeof path, "%s/store-download.ppm", outdir);
     write_view(path, view);
+    ControlsView controls = {.touch = 1, .game_top = CTRL_TOP_TOUCH, .held = CTRL_RIGHT | CTRL_A, .crank = 60};
+    library_draw_controls(view, &controls);
+    snprintf(path, sizeof path, "%s/controls-touch.ppm", outdir);
+    write_view(path, view);
+    ControlsView pad = {.touch = 0, .game_top = CTRL_TOP_PAD};
+    library_draw_controls(view, &pad);
+    snprintf(path, sizeof path, "%s/controls-pad.ppm", outdir);
+    write_view(path, view);
     return 0;
 }
 
@@ -2176,7 +2217,7 @@ static int update_game(lua_State *lua)
      * calls them before update. */
     lua_getfield(lua, -1, "_q2input");
     if (lua_isfunction(lua, -1)) {
-        lua_pushinteger(lua, physical | touch);
+        lua_pushinteger(lua, HELD());
         lua_pushinteger(lua, pressed);
         lua_pushinteger(lua, released);
         lua_pushnumber(lua, crank_frame);
@@ -2208,6 +2249,128 @@ static int update_game(lua_State *lua)
     return 0;
 }
 
+/* ---- in-game touch controls and a controller ---- */
+
+static int touch_target;
+static double touch_angle;
+
+static double sq(double v) { return v * v; }
+
+static int control_at(int x, int y)
+{
+    if (sq(x - CTRL_PAD_X) + sq(y - CTRL_PAD_Y) <= sq(CTRL_PAD_R + 10))
+        return TOUCH_DPAD;
+    if (sq(x - CTRL_A_X) + sq(y - CTRL_A_Y) <= sq(CTRL_BTN_R + 10))
+        return TOUCH_A;
+    if (sq(x - CTRL_B_X) + sq(y - CTRL_B_Y) <= sq(CTRL_BTN_R + 10))
+        return TOUCH_B;
+    if (sq(x - CTRL_CRANK_X) + sq(y - CTRL_CRANK_Y) <= sq(CTRL_CRANK_R + 10))
+        return TOUCH_CRANK;
+    if (x >= CTRL_MENU_X - 8 && x < CTRL_MENU_X + CTRL_MENU_W + 8 &&
+        y >= CTRL_MENU_Y - 6 && y < CTRL_MENU_Y + CTRL_MENU_H + 8)
+        return TOUCH_MENU;
+    return TOUCH_NONE;
+}
+
+/* The D-pad under a finger: eight ways, with a small dead centre. */
+static unsigned dpad_bits(int x, int y)
+{
+    double dx = x - CTRL_PAD_X, dy = y - CTRL_PAD_Y;
+    if (dx * dx + dy * dy < 8 * 8)
+        return 0;
+    int sector = (int)lround(atan2(dy, dx) / (3.14159265358979 / 4));   /* 0 right, 2 down */
+    static const unsigned ways[] = {RIGHT, RIGHT | DOWN, DOWN, DOWN | LEFT, LEFT, LEFT | UP, UP, UP | RIGHT};
+    return ways[(sector + 8) % 8];
+}
+
+static double crank_angle_at(int x, int y)
+{
+    return atan2(x - CTRL_CRANK_X, -(y - CTRL_CRANK_Y)) * 180.0 / 3.14159265358979;
+}
+
+static double angle_step(double from, double to)
+{
+    double d = fmod(to - from, 360.0);
+    if (d > 180) d -= 360;
+    if (d < -180) d += 360;
+    return d;
+}
+
+/* A touch in a game (view coordinates). 1: open the pause menu. */
+static int game_touch(char type, int x, int y)
+{
+    if (pad_in_use) {
+        /* Touching the screen brings the touch controls back. */
+        if (type == 'd') {
+            pad_in_use = 0;
+            set_buttons(&pad_held, 0);
+        }
+        return 0;
+    }
+    if (type == 'd')
+        touch_target = control_at(x, y);
+    if (type == 'u') {
+        int target = touch_target;
+        touch_target = TOUCH_NONE;
+        set_buttons(&touch, 0);
+        menu_down = 0;
+        return target == TOUCH_MENU && control_at(x, y) == TOUCH_MENU;
+    }
+    switch (touch_target) {
+    case TOUCH_DPAD: set_buttons(&touch, dpad_bits(x, y)); break;
+    case TOUCH_A: set_buttons(&touch, A); break;
+    case TOUCH_B: set_buttons(&touch, B); break;
+    case TOUCH_MENU: menu_down = control_at(x, y) == TOUCH_MENU; break;
+    case TOUCH_CRANK: {
+        double angle = crank_angle_at(x, y);
+        if (type == 'm')
+            add_crank(angle_step(touch_angle, angle));
+        touch_angle = angle;
+        break;
+    }
+    }
+    return 0;
+}
+
+static Pad gamepad;
+
+/* The controller's crank, each frame: the right stick turns it to where it
+ * points (like holding the handle), the triggers wind it. */
+static void pad_crank(void)
+{
+    if (!pad_in_use || !gamepad.connected)
+        return;
+    double rx = gamepad.rx, ry = gamepad.ry;
+    if (rx * rx + ry * ry > 20000.0 * 20000.0)
+        add_crank(angle_step(crank_shown, atan2(rx, -ry) * 180.0 / 3.14159265358979));
+    if (gamepad.rt > 40 || gamepad.lt > 40)
+        add_crank((gamepad.rt - gamepad.lt) * 12.0 / 1023.0);
+}
+
+/* A controller's buttons in a game. */
+static unsigned pad_game_bits(const Pad *pad)
+{
+    unsigned d = pad_directions(pad), bits = 0;
+    if (d & PAD_LEFT) bits |= LEFT;
+    if (d & PAD_RIGHT) bits |= RIGHT;
+    if (d & PAD_UP) bits |= UP;
+    if (d & PAD_DOWN) bits |= DOWN;
+    if (pad->buttons & (PAD_A | PAD_Y)) bits |= A;
+    if (pad->buttons & (PAD_B | PAD_X)) bits |= B;
+    return bits;
+}
+
+static void pause_game(lua_State *lua)
+{
+    runtime_silence();
+    native_game_pause(1);
+    physical = touch = pad_held = pressed = released = 0;
+    crank_change = crank_frame = 0;
+    touch_target = TOUCH_NONE;
+    menu_down = 0;
+    playdate_callback(lua, "gameWillPause");
+}
+
 /* The running game's System-menu items: a C game's, else a Lua game's. */
 static int game_menu_items(lua_State *lua, char labels[3][32])
 {
@@ -2232,7 +2395,11 @@ static int run_library(int fd, Display *display)
     picker_scan(&picker);
     char error[256] = "";
     lua_State *lua = NULL;
-    int menu = 0, wheel = 0, touch_start = -1, result = 0;
+    int menu = 0, wheel = 0, touch_start = -1, result = 0, open_menu = 0;
+    int pad_fd = pad_open();
+    /* Controller presses outside a game become the Q2's keys. */
+    char queued[8][16];
+    int queue_head = 0, queue_count = 0;
     int64_t back_since = -1;
     unsigned frames = 0;
     int64_t work = 0, peak = 0;
@@ -2241,8 +2408,10 @@ static int run_library(int fd, Display *display)
         int64_t start = now_ms();
         if (back_since >= 0 && start - back_since >= 700)
             break;
+        if ((lua || native_game_running()) && !menu)
+            pad_crank();
         if (native_game_running() && !menu) {
-            native_game_input(physical | touch, (float)crank_change);
+            native_game_input(HELD(), (float)crank_change);
             crank_change = 0;
             int shown = native_game_update();
             if (shown < 0) {
@@ -2264,7 +2433,7 @@ static int run_library(int fd, Display *display)
             pressed = released = 0;
         }
         if (lua && !menu) {
-            native_game_lua_frame(physical | touch, (float)crank_change);
+            native_game_lua_frame(HELD(), (float)crank_change);
             lua_pushcfunction(lua, traceback_handler);
             lua_pushcfunction(lua, update_game);
             if (lua_pcall(lua, 0, 0, -2) != LUA_OK) {
@@ -2330,29 +2499,83 @@ static int run_library(int fd, Display *display)
          * no key or touch ever reached it. An overrun frame still polls
          * once with timeout 0 and drains one pending message. */
         do {
-            struct pollfd input = {.fd = fd, .events = POLLIN};
+            if (open_menu) {
+                open_menu = 0;
+                if (playing && !menu) {
+                    menu = 1;
+                    shelf.menu_row = 0;
+                    pause_game(lua);
+                }
+            }
+            char message[64], type;
+            int value, axis;
+            if (queue_count) {
+                snprintf(message, sizeof message, "%s", queued[queue_head]);
+                queue_head = (queue_head + 1) % 8;
+                queue_count--;
+            } else {
+            struct pollfd input[2] = {{.fd = fd, .events = POLLIN}, {.fd = pad_fd, .events = POLLIN}};
             int64_t remaining = start + budget - now_ms();
-            int ready = poll(&input, 1, remaining > 0 ? (int)remaining : 0);
+            int ready = poll(input, pad_fd >= 0 ? 2 : 1, remaining > 0 ? (int)remaining : 0);
             if (ready < 0 && errno == EINTR)
                 continue;
-            if (ready < 0 || (ready > 0 && !(input.revents & POLLIN))) {
+            if (ready < 0 || (input[0].revents & (POLLERR | POLLHUP | POLLNVAL))) {
                 result = 1;
                 quit = 1;
                 break;
             }
             if (!ready)
                 break;
-
-            char message[64], type;
-            int value, axis;
+            if (pad_fd >= 0 && (input[1].revents & POLLIN)) {
+                char line[96];
+                ssize_t n = recv(pad_fd, line, sizeof line - 1, 0);
+                Pad before = gamepad;
+                if (n > 0 && (line[n] = '\0', pad_parse(&gamepad, line))) {
+                    unsigned was = before.buttons | pad_directions(&before);
+                    unsigned now = gamepad.buttons | pad_directions(&gamepad);
+                    unsigned down = now & ~was;
+                    if (!gamepad.connected) {
+                        pad_in_use = 0;
+                        set_buttons(&pad_held, 0);
+                    } else if (down || gamepad.rt > 40 || gamepad.lt > 40 ||
+                               (double)gamepad.rx * gamepad.rx + (double)gamepad.ry * gamepad.ry > 20000.0 * 20000.0) {
+                        pad_in_use = 1;
+                    }
+                    if (playing && !menu) {
+                        set_buttons(&pad_held, gamepad.connected ? pad_game_bits(&gamepad) : 0);
+                        if (down & (PAD_MENU | PAD_VIEW | PAD_XBOX))
+                            open_menu = 1;
+                    } else {
+                        int keys[4], k = 0;
+                        if (error[0]) {
+                            if (down & (PAD_A | PAD_B))
+                                keys[k++] = CENTRE_KEY;
+                        } else if (menu) {
+                            if (down & (PAD_UP | PAD_LEFT)) keys[k++] = 172;
+                            if (down & (PAD_DOWN | PAD_RIGHT)) keys[k++] = 173;
+                            if (down & PAD_A) keys[k++] = CENTRE_KEY;
+                            if (down & (PAD_B | PAD_MENU | PAD_VIEW)) keys[k++] = BACK_KEY;
+                        } else {
+                            if (down & (PAD_UP | PAD_LEFT)) keys[k++] = 172;
+                            if (down & (PAD_DOWN | PAD_RIGHT)) keys[k++] = 173;
+                            if (down & PAD_A) keys[k++] = CENTRE_KEY;
+                            if (down & (PAD_Y | PAD_MENU)) keys[k++] = PLAY_KEY;
+                        }
+                        for (int i = 0; i < k && queue_count < 8; i++, queue_count++)
+                            snprintf(queued[(queue_head + queue_count) % 8], sizeof queued[0], "k u %d", keys[i]);
+                    }
+                }
+            }
+            if (!(input[0].revents & POLLIN))
+                continue;
             ssize_t length = recv(fd, message, sizeof message - 1, 0);
             if (length <= 0)
                 continue;
             message[length] = '\0';
+            }
             if (sscanf(message, "w %d", &value) == 1 && value >= -2000 && value <= 2000) {
                 if (playing && !menu) {
-                    crank_change -= value * 1.8;
-                    crank_frame -= value * 1.8;
+                    add_crank(-value * 1.8);
                 } else if (menu) {
                     char unused[3][32];
                     int rows = library_menu_rows(game_menu_items(lua, unused));
@@ -2427,18 +2650,9 @@ static int run_library(int fd, Display *display)
                 value < 0 || value >= SCREEN_WIDTH || axis < 0 || axis >= SCREEN_HEIGHT)
                 continue;
             /* Firmware touch coordinates are landscape column and row. */
-            int x = value - GAME_LEFT, y = axis;
             if (playing && !menu) {
-                set_buttons(&touch, type != 'u' && x >= B_X - 10 && x < B_X + 22 && y >= B_Y - 10 && y < B_Y + 30 ? B : 0);
-                if (type == 'u' && x >= MENU_X - 10 && x < MENU_X + 54 && y >= MENU_Y - 10 && y < MENU_Y + 34) {
-                    menu = 1;
-                    shelf.menu_row = 0;
-                    runtime_silence();
-                    native_game_pause(1);
-                    physical = touch = pressed = released = 0;
-                    crank_change = crank_frame = 0;
-                    playdate_callback(lua, "gameWillPause");
-                }
+                if (game_touch(type, value, axis))
+                    open_menu = 1;
             } else if (type == 'd') {
                 touch_start = value;
             } else if (type == 'u' && touch_start >= 0) {
@@ -2465,6 +2679,13 @@ static int run_library(int fd, Display *display)
                 }
             }
         } while (now_ms() < start + budget && !launch && !library && !quit && !get_games && pick_row < 0);
+        if (open_menu && (lua || native_game_running()) && !menu) {
+            open_menu = 0;
+            menu = 1;
+            shelf.menu_row = 0;
+            pause_game(lua);
+        }
+        open_menu = 0;
         if (pick_row >= 0 && menu) {
             /* Resume, Game Library, Exit to Q2 Pod, or a game's own item. */
             if (pick_row == 1) {
@@ -2498,7 +2719,7 @@ static int run_library(int fd, Display *display)
             menu = 0;
         }
         if (get_games) {
-            itch_browse(fd, present_browser, display);
+            itch_browse(fd, pad_fd, present_browser, display);
             picker_scan(&picker);
             library_forget();
             if (picker.selected >= picker.count)
@@ -2518,8 +2739,11 @@ static int run_library(int fd, Display *display)
                 break;
             }
             back_since = -1;
-            physical = touch = pressed = released = 0;
+            physical = touch = pad_held = pressed = released = 0;
             crank_change = crank_frame = 0;
+            crank_shown = 0;
+            touch_target = TOUCH_NONE;
+            menu_down = 0;
             exit_requested = 0;
             frames = 0;
             work = peak = 0;
@@ -2571,6 +2795,7 @@ static int run_library(int fd, Display *display)
         lua_close(lua);
     native_game_close();
     runtime_silence();
+    pad_close(pad_fd);
     return result;
 }
 

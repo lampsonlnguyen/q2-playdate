@@ -42,7 +42,7 @@ def main():
         env = dict(os.environ, Q2_POPUP=THEME)
         subprocess.run(runner + [player, "--library-preview", str(out), "0", str(carded), str(plain)],
                        check=True, env=env, timeout=120)
-        for name in ("library", "library-scroll", "menu", "error", "store", "store-download"):
+        for name in ("library", "library-scroll", "menu", "error", "store", "store-download", "controls-touch", "controls-pad"):
             read_ppm(out / f"{name}.ppm")  # checks the size
         px = read_ppm(out / "library.ppm")
         # The corner is the theme's background (dark).
@@ -58,6 +58,14 @@ def main():
         store = read_ppm(out / "store.ppm")
         # Row 1 (selected) of Get Games is highlighted in the accent.
         assert any(near(pixel(store, x, 48 + 4 + 31 + 15), PICK) for x in range(60, 300)), "store row"
+        controls = read_ppm(out / "controls-touch.ppm")
+        # The preview holds A and Right: both lit in the accent.
+        assert near(pixel(controls, 328, 236), PICK), pixel(controls, 328, 236)
+        assert near(pixel(controls, 66 + 36, 262 + 10), PICK), pixel(controls, 102, 272)
+        # B is not held, and the crank's yellow handle shows.
+        assert not near(pixel(controls, 268, 290), PICK)
+        assert any(near(pixel(controls, x, y), (0xff, 0xc5, 0x00), 30)
+                   for x in range(150, 206) for y in range(220, 275)), "crank handle"
     print("Library UI smoke test passed")
 
 

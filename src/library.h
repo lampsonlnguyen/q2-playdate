@@ -73,3 +73,24 @@ typedef struct {
 void library_draw_store(uint32_t *view, const StoreView *store);
 /* The visible row (0..STORE_ROWS-1) at a point, or -1. */
 int library_hit_store(int x, int y);
+
+/* In a game: the picture in a bezel with touch controls below it (a
+ * D-pad, B and A, the crank and Menu), or, while a controller is in use,
+ * the picture centred with no touch controls. Held bits: */
+enum { CTRL_LEFT = 1, CTRL_RIGHT = 2, CTRL_UP = 4, CTRL_DOWN = 8, CTRL_B = 16, CTRL_A = 32 };
+enum {
+    CTRL_GAME_X = (VIEW_W - 320) / 2, CTRL_GAME_W = 320, CTRL_GAME_H = 192,
+    CTRL_TOP_TOUCH = 6, CTRL_TOP_PAD = (VIEW_H - 192) / 2,
+    CTRL_PAD_X = 66, CTRL_PAD_Y = 262, CTRL_PAD_R = 54, CTRL_ARM = 34,
+    CTRL_A_X = 328, CTRL_A_Y = 244, CTRL_B_X = 268, CTRL_B_Y = 278, CTRL_BTN_R = 25,
+    CTRL_CRANK_X = 178, CTRL_CRANK_Y = 247, CTRL_CRANK_R = 25,
+    CTRL_MENU_X = 148, CTRL_MENU_Y = 287, CTRL_MENU_W = 60, CTRL_MENU_H = 24,
+};
+typedef struct {
+    int touch;          /* touch controls shown */
+    int game_top;
+    unsigned held;      /* CTRL_* bits */
+    double crank;       /* degrees, clockwise from up */
+    int menu_down;
+} ControlsView;
+void library_draw_controls(uint32_t *view, const ControlsView *controls);
