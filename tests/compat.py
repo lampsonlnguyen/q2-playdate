@@ -125,7 +125,7 @@ def run_game(player, wrapper, bundle, out, name, frames):
     card.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, Q2_CARD_ROOT=str(card), Q2_FRAMES=str(frames), Q2_CRANK="4",
                Q2_BUTTONS=button_script(frames), Q2_FRAME_OUT=str(frame), Q2_FRAME_EVERY="100",
-               Q2_DEBUG_SPRITES="2")
+               Q2_DEBUG_SPRITES="2,300")
     try:
         run = subprocess.run([*wrapper, player, str(bundle)], env=env, capture_output=True,
                              text=True, timeout=300)
@@ -145,7 +145,7 @@ def run_game(player, wrapper, bundle, out, name, frames):
                    or l.startswith("  dirty rects") or l.startswith("  black ")
                    or l.startswith("  target ") or l.startswith("  drew ")]
         if listing:
-            detail += "\n" + "\n".join(listing[:80])
+            detail += "\n" + "\n".join(l for l in listing if not l.startswith("  drew "))
     if unimplemented:
         detail += "\nunimplemented: " + ", ".join(unimplemented)
     ratio = blank_ratio(frame) if frame.exists() else None

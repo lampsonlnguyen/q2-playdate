@@ -1191,7 +1191,9 @@ function spritelib:draw(x, y, w, h)
 end
 
 -- Q2_DEBUG_SPRITES=N prints the display list at the Nth update.
-local debugAt = tonumber(native.env("Q2_DEBUG_SPRITES") or "")
+local debugAt = {}
+for n in (native.env("Q2_DEBUG_SPRITES") or ""):gmatch("%d+") do debugAt[tonumber(n)] = true end
+if next(debugAt) == nil then debugAt = nil end
 local updates = 0
 local function debugSprites(all)
   local ox, oy = gfx.getDrawOffset()
@@ -1224,7 +1226,7 @@ function spritelib.update()
     if za ~= zb then return za < zb end
     return (a._q2seq or 0) < (b._q2seq or 0)
   end)
-  if debugAt and updates == debugAt then debugSprites(all) end
+  if debugAt and debugAt[updates] then debugSprites(all) end
 
   local ox, oy = gfx.getDrawOffset()
   local now = setmetatable({}, {__mode = "k"})
@@ -1259,7 +1261,7 @@ function spritelib.update()
 
   local cx, cy, cw, ch = gfx.getScreenClipRect()
   local background = gfx.getBackgroundColor()
-  local debugging = debugAt and updates == debugAt
+  local debugging = debugAt and debugAt[updates]
   if debugging then
     local screen, depth = native.target()
     print(string.format("  target screen=%s stack=%d; gfx.setDrawOffset=%s setScreenClipRect=%s fillRect=%s",
@@ -1567,7 +1569,7 @@ end
 -- Points of a polygon given as a polygon, points, or numbers.
 local function polygonPoints(...)
   local first = ...
-  if type(first) == "table" and getmetatable(first) == polygon then
+  if first ~= nil and type(first) ~= "number" and getmetatable(first) == polygon then
     local xs, ys = {}, {}
     for i = 1, #first._x do xs[i], ys[i] = first._x[i], first._y[i] end
     return xs, ys, first._closed
