@@ -18,7 +18,6 @@ import sys
 # name, repository, folder with the game's main.lua (or Makefile for C)
 GAMES = [
     ("BrickCrusher2020", "aliasaria/BrickCrusher2020", "Source"),
-    ("PickPackPup", "NicMagnier/PickPackPup", "."),
     ("Celeste", "hteumeuleu/celeste", "Source"),
     ("Playorama", "hteumeuleu/playorama", "Source"),
     ("PlayBook", "IdreesInc/PlayBook", "source"),

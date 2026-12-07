@@ -79,6 +79,9 @@ typedef struct GfxContext {
     int focus_ref;
     int background_color;
     int stencil_ref;
+    /* The stencil: drawing lands only where it is white. */
+    Image *stencil;
+    int stencil_tile;
     /* Current draw pattern. setColor(), setPattern() and
      * setDitherPattern() are mutually exclusive (Inside Playdate 7.20):
      * setting one replaces the other, so only one of `color` and the
@@ -97,7 +100,7 @@ typedef struct GfxContext {
      * (extend by half the line width), 2 round (semicircle caps).
      * SDK constants kLineCapStyleButt/Square/Round. */
     int line_cap_style;
-    GfxSaved stack[8];
+    GfxSaved stack[32];
     int stack_top;
 } GfxContext;
 
@@ -139,6 +142,7 @@ static void gfx_reset(void)
     gfx.stroke_location = 1;
     gfx.background_color = 1;
     gfx.stencil_ref = LUA_NOREF;
+    gfx.stencil = NULL;
     gfx.pattern_on = 0;
     gfx.line_cap_style = 0;
 }
@@ -234,6 +238,8 @@ static void gfx_put(int x, int y)
                             y < gfx.clip_y || y >= gfx.clip_y + gfx.clip_h))
         return;
     if (x < 0 || y < 0 || x >= target->width || y >= target->height)
+        return;
+    if (gfx.stencil && gfx_stencil_blocks(x, y))
         return;
     if (gfx.pattern_on) {
         /* The pattern tiles every 8 pixels, anchored to the current
@@ -518,7 +524,7 @@ static int fill_rect(lua_State *lua)
         return 0;
     /* The memset fast path paints a solid colour; a pattern must go
      * through gfx_put so each pixel is looked up in the pattern. */
-    if (!gfx.pattern_on && !target->packed && (gfx.color == 0 || gfx.color == 1)) {
+    if (!gfx.pattern_on && !gfx.stencil && !target->packed && (gfx.color == 0 || gfx.color == 1)) {
         for (int row = top; row < bottom; row++)
             memset(&target->bits[row * target->stride + left],
                    gfx.color, (size_t)(right - left));
@@ -1073,17 +1079,42 @@ static int pop_context(lua_State *lua)
 
 static int set_stencil_image(lua_State *lua)
 {
-    /* Stencil masking is not implemented; the image is stored and
-     * ignored, so games that set one still draw (unmasked). */
+    Image *image = image_check(lua, 1);
     if (gfx.stencil_ref != LUA_NOREF)
         luaL_unref(lua, LUA_REGISTRYINDEX, gfx.stencil_ref);
     lua_pushvalue(lua, 1);
     gfx.stencil_ref = luaL_ref(lua, LUA_REGISTRYINDEX);
+    gfx.stencil = image;
+    gfx.stencil_tile = lua_toboolean(lua, 2);
     return 0;
+}
+
+/* Whether the stencil keeps drawing off target pixel (x, y). */
+int gfx_stencil_blocks(int x, int y)
+{
+    const Image *s = gfx.stencil;
+    if (!s)
+        return 0;
+    if (gfx.stencil_tile && s->width > 0 && s->height > 0) {
+        x %= s->width;
+        y %= s->height;
+        if (x < 0) x += s->width;
+        if (y < 0) y += s->height;
+    }
+    int sx = x - s->xoff, sy = y - s->yoff;
+    if (sx < 0 || sy < 0 || sx >= s->bw || sy >= s->bh)
+        return 1;
+    if (s->mask && !((s->mask[sy * s->rowbytes + sx / 8] >> (7 - sx % 8)) & 1))
+        return 1;
+    int white = (s->bitmap[sy * s->rowbytes + sx / 8] >> (7 - sx % 8)) & 1;
+    if (s->inverted)
+        white = !white;
+    return !white;
 }
 
 static int clear_stencil(lua_State *lua)
 {
+    gfx.stencil = NULL;
     if (gfx.stencil_ref != LUA_NOREF) {
         luaL_unref(lua, LUA_REGISTRYINDEX, gfx.stencil_ref);
         gfx.stencil_ref = LUA_NOREF;

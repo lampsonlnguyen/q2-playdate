@@ -15,6 +15,7 @@ DrawTarget *gfx_target(void) { return NULL; }
 int gfx_draw_mode(void) { return 0; }
 void gfx_offset(int *x, int *y) { *x = *y = 0; }
 void gfx_clip(int *x, int *y, int *w, int *h) { *x = *y = 0; *w = *h = -1; }
+int gfx_stencil_blocks(int x, int y) { (void)x; (void)y; return 0; }
 int bundle_image_payload(lua_State *lua, const char *name, int *is_table,
                          uint8_t **payload, size_t *payload_len)
 {

@@ -531,11 +531,11 @@ lua_State *bundle_open(const char *bundle, void (*setup)(lua_State *),
                 problem = native_error(nat)[0] ? native_error(nat) : "the game's C code failed";
         }
         if (!problem) {
-            /* Bound the load only: Celeste's load is ~150-250k
-             * instructions and a frame is ~100-200k, so a lifetime
-             * limit would kill any real game after a few frames.
+            /* Bound the load only (400M instructions: games generate
+             * levels and starfields at load; Propeller Rat passed 2M),
+             * so a load that never ends still fails.
              * The hook is cleared once the main chunk has run. */
-            lua_sethook(lua, limit_instructions, LUA_MASKCOUNT, 2000000);
+            lua_sethook(lua, limit_instructions, LUA_MASKCOUNT, 400000000);
             lua_pushcfunction(lua, initialization_traceback);
             int handler = lua_gettop(lua);
             problem = load_chunk(lua, pdz, main_offset, "@main");

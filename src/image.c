@@ -660,6 +660,8 @@ static void put_pixel(DrawTarget *target, int dx, int dy, int value, int mode,
 {
     if (dx < 0 || dy < 0 || dx >= target->width || dy >= target->height)
         return;
+    if (target == gfx_target() && gfx_stencil_blocks(dx, dy))
+        return;
     if (clip_w >= 0 && (dx < clip_x || dx >= clip_x + clip_w ||
                         dy < clip_y || dy >= clip_y + clip_h))
         return;
@@ -2815,6 +2817,23 @@ static int lua_image_index(lua_State *lua)
     return 1;
 }
 
+
+/* imagetable[n] is imagetable:getImage(n), as on the Playdate. */
+static int lua_imagetable_index(lua_State *lua)
+{
+    if (lua_isinteger(lua, 2)) {
+        lua_pushcfunction(lua, lua_imagetable_get_image);
+        lua_pushvalue(lua, 1);
+        lua_pushvalue(lua, 2);
+        lua_call(lua, 2, 1);
+        return 1;
+    }
+    lua_getfield(lua, LUA_REGISTRYINDEX, REG_IMAGETABLE);
+    lua_pushvalue(lua, 2);
+    lua_rawget(lua, -2);
+    return 1;
+}
+
 /* --- Installation -------------------------------------------------------- */
 
 /* Make a table that doubles as a metatable: __index = itself, plus __gc. */
@@ -2870,6 +2889,8 @@ void image_install(lua_State *lua)
     lua_newtable(lua);
     luaL_setfuncs(lua, imagetable_methods, 0);
     finish_table(lua, lua_imagetable_gc);
+    lua_pushcfunction(lua, lua_imagetable_index);
+    lua_setfield(lua, -2, "__index");
     lua_pushvalue(lua, -1);
     lua_setfield(lua, LUA_REGISTRYINDEX, REG_IMAGETABLE);
     lua_setfield(lua, -2, "imagetable");

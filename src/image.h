@@ -61,6 +61,8 @@ typedef struct DrawTarget {
 
 /* Pixel values: 0 black, 1 white, 2 clear (transparent). */
 int image_pixel(const DrawTarget *target, int x, int y);
+/* card.c: whether the stencil image keeps drawing off (x, y). */
+int gfx_stencil_blocks(int x, int y);
 void image_set_pixel(DrawTarget *target, int x, int y, int value);
 void draw_target_clear(DrawTarget *target, int color);
 

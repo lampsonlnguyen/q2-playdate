@@ -41,7 +41,7 @@ end
 
 -- The sprite's collide rect in screen coordinates, or nil without one.
 local function collideRect(sprite)
-  local r = sprite.collideRect
+  local r = sprite._q2crect
   if r == nil or r.width <= 0 or r.height <= 0 then return nil end
   local bx, by = sprite:getBounds()
   return bx + r.x, by + r.y, r.width, r.height
@@ -55,8 +55,8 @@ end
 -- Group masks: a sprite collides with another when one of its
 -- collidesWith groups is one of the other's groups (no lists: everything).
 local function groupsAllow(a, b)
-  if a.collidesWith == nil or b.groups == nil then return true end
-  for _, g in ipairs(a.collidesWith) do if inList(b.groups, g) then return true end end
+  if a._q2with == nil or b._q2groups == nil then return true end
+  for _, g in ipairs(a._q2with) do if inList(b._q2groups, g) then return true end end
   return false
 end
 
@@ -147,7 +147,7 @@ end
 local function project(sprite, x, y, w, h, gx, gy, skip)
   local found = {}
   for _, other in ipairs(spritelib.getAllSprites()) do
-    if other ~= sprite and not skip[other] and not other._noCollisions
+    if other ~= sprite and not skip[other] and not other._q2nocol
       and groupsAllow(sprite, other) then
       local ox, oy, ow, oh = collideRect(other)
       if ox then
@@ -172,7 +172,7 @@ end
 -- final position and the collision list, in the SDK's collision format.
 local function resolve(sprite, gx, gy)
   local x, y, w, h = collideRect(sprite)
-  if x == nil or sprite._noCollisions then return gx, gy, {} end
+  if x == nil or sprite._q2nocol then return gx, gy, {} end
   local offsetX, offsetY = sprite.x - x, sprite.y - y
   local skip, collisions = {}, {}
   local contacts = project(sprite, x, y, w, h, gx, gy, skip)

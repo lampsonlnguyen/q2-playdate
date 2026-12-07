@@ -755,63 +755,200 @@ do
 end
 
 ---------------------------------------------------------------------------
--- Sprites: defaults for subclassed sprites, drawing in the sprite's own
--- coordinates, dirty-rect redraw over the background, and the rest of the
--- sprite API. (The sprite table and collisions are runtime.c and
--- src/collisions.lua.)
+-- Sprites. Methods live on playdate.graphics.sprite, so classes that extend
+-- it (CoreLibs/object) inherit them. A sprite's own state is kept in fields
+-- named _q2..., out of the way of the game's fields; x, y, width and height
+-- are readable, as on the Playdate. Instances made by a subclass never ran
+-- sprite.new: they read defaults through the class chain.
 ---------------------------------------------------------------------------
 
 local spritelib = gfx.sprite
 local SCREEN_W, SCREEN_H = 400, 240
-
--- Instances made by a class that extends sprite (CoreLibs/object) never ran
--- sprite.new: they read these defaults through the class chain.
+spritelib.kCollisionTypeSlide = spritelib.kCollisionTypeSlide or 0
 spritelib.x, spritelib.y, spritelib.width, spritelib.height = 0, 0, 0, 0
-spritelib.centerX, spritelib.centerY = 0.5, 0.5
-spritelib.zIndex, spritelib.visible = 0, true
-spritelib.ignoresDrawOffset = false
-spritelib.imageIndex, spritelib.flip, spritelib.drawMode = 1, 0, 0
+spritelib._q2cx, spritelib._q2cy, spritelib._q2z = 0.5, 0.5, 0
+spritelib._q2idx, spritelib._q2flip, spritelib._q2mode = 1, 0, 0
 
-function spritelib:setTag(tag) self._tag = tag end
-function spritelib:getTag() return self._tag or 0 end
-function spritelib:setImageFlip(flip, flipCollideRect) self.flip = flip or 0 end
-function spritelib:getImageFlip() return self.flip or 0 end
-function spritelib:setAlwaysRedraw(flag) self._always = flag end
-function spritelib:getAlwaysRedraw() return self._always or false end
-function spritelib:setRedrawsOnImageChange(flag) end
-function spritelib:setRedrawOnImageChange(flag) end
-function spritelib:isOpaque() return self._opaque or false end
-function spritelib:setOpaque(flag) self._opaque = flag end
-function spritelib:setStencilPattern() end
+local sprites = {}      -- the display list: sprite -> true
+local seq = 0
+local function isImage(v) return v ~= nil and getmetatable(v) == gfx.image end
+local function isTilemap(v) return v ~= nil and getmetatable(v) == gfx.tilemap end
+
+-- The image a sprite shows now (its image, or its imagetable's frame).
+local function imageOf(s)
+  local img = s._q2img
+  if img == nil and s._q2tab ~= nil then img = s._q2tab:getImage(s._q2idx or 1) end
+  return img
+end
+
+-- Size from the image, scale and rotation.
+local function resize(s)
+  local w, h
+  local img = imageOf(s)
+  if img ~= nil then
+    w, h = img:getSize()
+  elseif s._q2map ~= nil then
+    w, h = s._q2map:getPixelSize()
+  else
+    return
+  end
+  local sx, sy = s._q2sx or 1, s._q2sy or s._q2sx or 1
+  w, h = w * sx, h * sy
+  local a = s._q2rot or 0
+  if a ~= 0 then
+    local r = rad(a)
+    local c, sn = abs(cos(r)), abs(sin(r))
+    w, h = w * c + h * sn, w * sn + h * c
+  end
+  rawset(s, "width", w)
+  rawset(s, "height", h)
+end
+
+function spritelib.new(imageOrTilemap)
+  local s = setmetatable({}, spritelib)
+  s:init(imageOrTilemap)
+  return s
+end
+function spritelib:init(imageOrTilemap)
+  rawset(self, "x", 0)
+  rawset(self, "y", 0)
+  rawset(self, "width", 0)
+  rawset(self, "height", 0)
+  if isImage(imageOrTilemap) then self:setImage(imageOrTilemap)
+  elseif isTilemap(imageOrTilemap) then self:setTilemap(imageOrTilemap) end
+end
+
+function spritelib:moveTo(x, y)
+  if type(x) ~= "number" then x, y = x.x, x.y end
+  rawset(self, "x", x)
+  rawset(self, "y", y)
+end
+function spritelib:moveBy(dx, dy) self:moveTo(self.x + dx, self.y + dy) end
+function spritelib:getPosition() return self.x, self.y end
+function spritelib:setSize(w, h)
+  rawset(self, "width", w)
+  rawset(self, "height", h)
+end
+function spritelib:getSize() return self.width, self.height end
+function spritelib:setBounds(x, y, w, h)
+  if type(x) ~= "number" then x, y, w, h = x.x, x.y, x.width, x.height end
+  rawset(self, "width", w)
+  rawset(self, "height", h)
+  self:moveTo(x + self._q2cx * w, y + self._q2cy * h)
+end
+function spritelib:getBounds()
+  return self.x - self._q2cx * self.width, self.y - self._q2cy * self.height, self.width, self.height
+end
+function spritelib:getBoundsRect() return geo.rect.new(self:getBounds()) end
+function spritelib:setCenter(x, y)
+  local bx, by = self:getBounds()
+  self._q2cx, self._q2cy = x, y
+  -- The SDK keeps the bounds where they were: the position moves.
+  rawset(self, "x", bx + x * self.width)
+  rawset(self, "y", by + y * self.height)
+end
+function spritelib:getCenter() return self._q2cx, self._q2cy end
+function spritelib:getCenterPoint() return geo.point.new(self._q2cx, self._q2cy) end
+function spritelib:setZIndex(z) self._q2z = z end
+function spritelib:getZIndex() return self._q2z end
+function spritelib:setVisible(v) self._q2hidden = not v end
+function spritelib:isVisible() return not self._q2hidden end
+function spritelib:setUpdatesEnabled(v) self._q2noupd = not v end
+function spritelib:updatesEnabled() return not self._q2noupd end
+function spritelib:setIgnoresDrawOffset(v) self._q2ido = v and true or nil end
+function spritelib:getIgnoresDrawOffset() return self._q2ido or false end
+function spritelib:setTag(tag) self._q2tag = tag end
+function spritelib:getTag() return self._q2tag or 0 end
+
+local drawModes = {copy = 0, whiteTransparent = 1, blackTransparent = 2, fillWhite = 3,
+                   fillBlack = 4, XOR = 5, NXOR = 6, inverted = 7}
+local function modeOf(mode)
+  if type(mode) == "string" then return drawModes[mode] or 0 end
+  return mode or 0
+end
+
+function spritelib:setImage(image, flip, scale, yscale)
+  self._q2img, self._q2tab, self._q2map = image, nil, nil
+  if flip ~= nil then self._q2flip = flip end
+  if scale ~= nil then self._q2sx, self._q2sy = scale, yscale or scale end
+  resize(self)
+end
+function spritelib:getImage() return imageOf(self) end
+function spritelib:setImageTable(t, index)
+  self._q2tab, self._q2img, self._q2map = t, nil, nil
+  self._q2idx = index or self._q2idx or 1
+  resize(self)
+end
+function spritelib:getImageTable() return self._q2tab end
+function spritelib:setImageIndex(i) self._q2idx = i end
+function spritelib:getImageIndex() return self._q2idx end
+function spritelib:setTilemap(t)
+  self._q2map, self._q2img, self._q2tab = t, nil, nil
+  resize(self)
+end
+function spritelib:getTilemap() return self._q2map end
+function spritelib:setImageFlip(flip) self._q2flip = flip or 0 end
+function spritelib:getImageFlip() return self._q2flip end
+function spritelib:setImageDrawMode(mode) self._q2mode = modeOf(mode) end
+function spritelib:getImageDrawMode() return self._q2mode end
+function spritelib:setRotation(angle, scale, yscale)
+  self._q2rot = angle or 0
+  if scale then self._q2sx, self._q2sy = scale, yscale or scale end
+  resize(self)
+end
+function spritelib:getRotation() return self._q2rot or 0 end
+function spritelib:setScale(scale, yscale)
+  self._q2sx, self._q2sy = scale, yscale or scale
+  resize(self)
+end
+function spritelib:getScale() return self._q2sx or 1, self._q2sy or self._q2sx or 1 end
+function spritelib:setOpaque(v) self._q2opaque = v end
+function spritelib:isOpaque() return self._q2opaque or false end
+function spritelib:setAlwaysRedraw(v) self._q2always = v end
+function spritelib:getAlwaysRedraw() return self._q2always or false end
+function spritelib:setRedrawsOnImageChange() end
+function spritelib:setRedrawOnImageChange() end
 function spritelib:setStencilImage() end
+function spritelib:setStencilPattern() end
 function spritelib:clearStencil() end
 function spritelib:setClipRect(x, y, w, h)
   if type(x) ~= "number" then x, y, w, h = x.x, x.y, x.width, x.height end
-  self._clip = {x, y, w, h}
+  self._q2clip = {x, y, w, h}
 end
-function spritelib:clearClipRect() self._clip = nil end
+function spritelib:clearClipRect() self._q2clip = nil end
 function spritelib.setClipRectsInRange() end
 function spritelib.clearClipRectsInRange() end
-function spritelib.setAlwaysRedraw() end
-function spritelib.getAlwaysRedraw() return false end
-do
-  local setBounds = spritelib.setBounds
-  function spritelib:setBounds(x, y, w, h)
-    if type(x) ~= "number" then x, y, w, h = x.x, x.y, x.width, x.height end
-    return setBounds(self, x, y, w, h)
-  end
-  local moveTo = spritelib.moveTo
-  function spritelib:moveTo(x, y)
-    if type(x) ~= "number" then x, y = x.x, x.y end
-    return moveTo(self, x, y)
-  end
-end
-function spritelib:getCenterPoint() return geo.point.new(self.centerX, self.centerY) end
-function spritelib:getCollideBounds() return geo.rect.new(self:getCollideRect()) end
-function spritelib:getCollideRectRelative() return self:getCollideRect() end
-function spritelib:collisionResponse(other) return spritelib.kCollisionTypeFreeze end
+function spritelib:setAnimator() end
+function spritelib:removeAnimator() end
 
--- Groups as bit masks (setGroups takes group numbers 1-32).
+-- Collisions (moving and checking are src/collisions.lua).
+function spritelib:setCollideRect(x, y, w, h)
+  if type(x) ~= "number" then x, y, w, h = x.x, x.y, x.width, x.height end
+  self._q2crect = {x = x, y = y, width = w, height = h}
+end
+function spritelib:getCollideRect()
+  local r = self._q2crect
+  if r == nil then return geo.rect.new(0, 0, 0, 0) end
+  return geo.rect.new(r.x, r.y, r.width, r.height)
+end
+-- The collide rect in the sprite's coordinates, as numbers.
+local function collideRectXYWH(s)
+  local r = s._q2crect
+  if r == nil then return 0, 0, 0, 0 end
+  return r.x, r.y, r.width, r.height
+end
+function spritelib:getCollideBounds() return collideRectXYWH(self) end
+function spritelib:clearCollideRect() self._q2crect = nil end
+function spritelib:setCollisionsEnabled(v) self._q2nocol = not v end
+function spritelib:collisionsEnabled() return not self._q2nocol end
+function spritelib:setGroups(groups)
+  if type(groups) == "number" then groups = {groups} end
+  self._q2groups = groups
+end
+function spritelib:setCollidesWithGroups(groups)
+  if type(groups) == "number" then groups = {groups} end
+  self._q2with = groups
+end
 local function maskOf(list)
   if list == nil then return 0 end
   local mask = 0
@@ -823,73 +960,111 @@ local function listOf(mask)
   for g = 1, 32 do if mask & (1 << (g - 1)) ~= 0 then list[#list + 1] = g end end
   return list
 end
-function spritelib:setGroupMask(mask) self.groups = mask ~= 0 and listOf(mask) or nil end
-function spritelib:getGroupMask() return maskOf(self.groups) end
-function spritelib:resetGroupMask() self.groups = nil end
+function spritelib:setGroupMask(mask) self._q2groups = mask ~= 0 and listOf(mask) or nil end
+function spritelib:getGroupMask() return maskOf(self._q2groups) end
+function spritelib:resetGroupMask() self._q2groups = nil end
 function spritelib:setCollidesWithGroupsMask(mask)
-  self.collidesWith = mask ~= 0 and mask ~= 0xFFFFFFFF and listOf(mask) or nil
+  self._q2with = (mask ~= 0 and mask ~= 0xFFFFFFFF) and listOf(mask) or nil
 end
 function spritelib:getCollidesWithGroupsMask()
-  return self.collidesWith and maskOf(self.collidesWith) or 0xFFFFFFFF
+  return self._q2with and maskOf(self._q2with) or 0xFFFFFFFF
 end
-function spritelib:resetCollidesWithGroupsMask() self.collidesWith = nil end
+function spritelib:resetCollidesWithGroupsMask() self._q2with = nil end
 
--- Rotation and scale (setScale also exists in the SDK).
-function spritelib:setRotation(angle, scale, yscale)
-  self._rotation = angle or 0
-  if scale then self._scale, self._yscale = scale, yscale or scale end
-  self:_resize()
-end
-function spritelib:getRotation() return self._rotation or 0 end
-function spritelib:setScale(scale, yscale)
-  self._scale, self._yscale = scale, yscale or scale
-  self:_resize()
-end
-function spritelib:getScale() return self._scale or 1, self._yscale or self._scale or 1 end
-function spritelib:_resize()
-  local image = self.image
-  if image == nil and self.imagetable ~= nil then image = self.imagetable:getImage(self.imageIndex or 1) end
-  if image == nil then return end
-  local w, h = image:getSize()
-  local sx, sy = self._scale or 1, self._yscale or self._scale or 1
-  w, h = w * sx, h * sy
-  local a = self._rotation or 0
-  if a ~= 0 then
-    local r = rad(a)
-    local c, s = abs(cos(r)), abs(sin(r))
-    w, h = w * c + h * s, w * s + h * c
+-- The display list.
+function spritelib:add()
+  if not sprites[self] then
+    seq = seq + 1
+    self._q2seq = seq
+    sprites[self] = true
   end
-  self.width, self.height = ceil(w), ceil(h)
+end
+function spritelib:remove() sprites[self] = nil end
+function spritelib.addSprite(s) s:add() end
+function spritelib.removeSprite(s) s:remove() end
+function spritelib.removeSprites(list) for _, s in ipairs(list) do s:remove() end end
+function spritelib.getAllSprites()
+  local all = {}
+  for s in pairs(sprites) do all[#all + 1] = s end
+  table.sort(all, function(a, b) return (a._q2seq or 0) < (b._q2seq or 0) end)
+  return all
+end
+function spritelib.spriteCount()
+  local n = 0
+  for _ in pairs(sprites) do n = n + 1 end
+  return n
+end
+function spritelib.performOnAllSprites(fn)
+  for _, s in ipairs(spritelib.getAllSprites()) do fn(s) end
+end
+function spritelib:copy()
+  local c = setmetatable({}, getmetatable(self))
+  for k, v in pairs(self) do c[k] = v end
+  c._q2seq = nil
+  return c
 end
 
--- Queries.
-function spritelib.spriteCount() return #spritelib.getAllSprites() end
-function spritelib.removeSprites(list) for _, s in ipairs(list) do s:remove() end end
+-- Queries, on collide rects in screen coordinates.
+local function worldCollide(s)
+  local bx, by = s:getBounds()
+  local cx, cy, cw, ch = collideRectXYWH(s)
+  return bx + cx, by + cy, cw, ch
+end
+function spritelib.querySpritesInRect(x, y, w, h)
+  if type(x) ~= "number" then x, y, w, h = x.x, x.y, x.width, x.height end
+  local found = {}
+  for _, s in ipairs(spritelib.getAllSprites()) do
+    local sx, sy, sw, sh = worldCollide(s)
+    if sw > 0 and sh > 0 and sx < x + w and x < sx + sw and sy < y + h and y < sy + sh then
+      found[#found + 1] = s
+    end
+  end
+  return found
+end
 function spritelib.querySpritesAtPoint(x, y)
   if type(x) ~= "number" then x, y = x.x, x.y end
-  return spritelib.querySpritesInRect(x, y, 1, 1)
+  local found = {}
+  for _, s in ipairs(spritelib.getAllSprites()) do
+    local sx, sy, sw, sh = worldCollide(s)
+    if x >= sx and x < sx + sw and y >= sy and y < sy + sh then found[#found + 1] = s end
+  end
+  return found
+end
+-- The part of a segment inside a rect (Liang-Barsky): t0, t1 or nil.
+local function clipSegment(x1, y1, dx, dy, rx, ry, rw, rh)
+  local t0, t1 = 0, 1
+  for _, edge in ipairs({{-dx, x1 - rx}, {dx, rx + rw - x1}, {-dy, y1 - ry}, {dy, ry + rh - y1}}) do
+    local p, q = edge[1], edge[2]
+    if p == 0 then
+      if q < 0 then return nil end
+    else
+      local t = q / p
+      if p < 0 then t0 = max(t0, t) else t1 = min(t1, t) end
+    end
+  end
+  if t0 > t1 then return nil end
+  return t0, t1
+end
+function spritelib.querySpritesAlongLine(x1, y1, x2, y2)
+  if type(x1) ~= "number" then x1, y1, x2, y2 = x1.x1, x1.y1, x1.x2, x1.y2 end
+  local found = {}
+  for _, s in ipairs(spritelib.getAllSprites()) do
+    local sx, sy, sw, sh = worldCollide(s)
+    if sw > 0 and sh > 0 and clipSegment(x1, y1, x2 - x1, y2 - y1, sx, sy, sw, sh) then
+      found[#found + 1] = s
+    end
+  end
+  return found
 end
 function spritelib.querySpriteInfoAlongLine(x1, y1, x2, y2)
   if type(x1) ~= "number" then x1, y1, x2, y2 = x1.x1, x1.y1, x1.x2, x1.y2 end
   local info = {}
   local dx, dy = x2 - x1, y2 - y1
-  for _, s in ipairs(spritelib.querySpritesAlongLine(x1, y1, x2, y2)) do
-    local bx, by = s:getBounds()
-    local cx, cy, cw, ch = s:getCollideRect()
-    local rx, ry = bx + cx, by + cy
-    -- Liang-Barsky: the part of the segment inside the rect.
-    local t0, t1 = 0, 1
-    local ok = true
-    for _, edge in ipairs({{-dx, x1 - rx}, {dx, rx + cw - x1}, {-dy, y1 - ry}, {dy, ry + ch - y1}}) do
-      local p, q = edge[1], edge[2]
-      if p == 0 then
-        if q < 0 then ok = false end
-      else
-        local t = q / p
-        if p < 0 then t0 = max(t0, t) else t1 = min(t1, t) end
-      end
-    end
-    if ok and t0 <= t1 then
+  for _, s in ipairs(spritelib.getAllSprites()) do
+    local sx, sy, sw, sh = worldCollide(s)
+    local t0, t1 = nil, nil
+    if sw > 0 and sh > 0 then t0, t1 = clipSegment(x1, y1, dx, dy, sx, sy, sw, sh) end
+    if t0 then
       info[#info + 1] = {
         sprite = s, ti1 = t0, ti2 = t1,
         entryPoint = geo.point.new(x1 + dx * t0, y1 + dy * t0),
@@ -904,10 +1079,11 @@ function spritelib:alphaCollision(other)
   local ax, ay, aw, ah = self:getBounds()
   local bx, by, bw, bh = other:getBounds()
   if not (ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah) then return false end
-  local ia, ib = self:getImage(), other:getImage()
+  local ia, ib = imageOf(self), imageOf(other)
   if ia == nil or ib == nil then return true end
-  return gfx.checkAlphaCollision(ia, ax, ay, self.flip or 0, ib, bx, by, other.flip or 0)
+  return gfx.checkAlphaCollision(ia, ax, ay, self._q2flip or 0, ib, bx, by, other._q2flip or 0)
 end
+function spritelib:collisionResponse(other) return spritelib.kCollisionTypeFreeze end
 
 -- Collision-only sprites, as CoreLibs makes them.
 function spritelib.addEmptyCollisionSprite(x, y, w, h)
@@ -929,7 +1105,6 @@ function spritelib.addWallSprites(tilemap, emptyIDs, xOffset, yOffset)
   end
   return added
 end
-
 function spritelib.spriteWithText(text, maxWidth, maxHeight, backgroundColor, leadingAdjustment,
                                   truncationString, alignment, font)
   local image = gfx.imageWithText(text, maxWidth, maxHeight, backgroundColor, leadingAdjustment,
@@ -938,22 +1113,20 @@ function spritelib.spriteWithText(text, maxWidth, maxHeight, backgroundColor, le
   return spritelib.new(image)
 end
 
--- The background behind sprites.
+-- Drawing: dirty rects (screen coordinates) are filled with the background
+-- (setBackgroundDrawingCallback, or the background colour) and the sprites
+-- over them redrawn, each in its own coordinates and clipped to the rect.
 local backgroundCallback
+local dirty, fullRedraw = {}, true
+local drawn = setmetatable({}, {__mode = "k"})
+
 function spritelib.setBackgroundDrawingCallback(callback)
   backgroundCallback = callback
-  spritelib._fullRedraw = true
-  return nil
+  fullRedraw = true
 end
-
--- Dirty rects, in screen coordinates.
-local dirty = {}
-local fullRedraw = true
 local function addDirty(x, y, w, h)
   if w <= 0 or h <= 0 then return end
-  x, y = floor(x), floor(y)
-  w, h = ceil(w) + 1, ceil(h) + 1
-  dirty[#dirty + 1] = {x, y, w, h}
+  dirty[#dirty + 1] = {floor(x), floor(y), ceil(w) + 1, ceil(h) + 1}
 end
 function spritelib.addDirtyRect(a, b, c, d, e)
   -- The module form takes a screen rect; called as a method (XTRIS does),
@@ -963,17 +1136,7 @@ function spritelib.addDirtyRect(a, b, c, d, e)
   addDirty(a, b, c, d)
 end
 function spritelib.redrawBackground() fullRedraw = true end
-function spritelib:markDirty() self._forceDirty = true end
-
--- The screen rect a sprite covers now.
-local function screenRect(s, ox, oy)
-  local x, y, w, h = s:getBounds()
-  if not s.ignoresDrawOffset then x, y = x + ox, y + oy end
-  return x, y, w, h
-end
-
--- What was drawn last time, per sprite.
-local drawn = setmetatable({}, {__mode = "k"})
+function spritelib:markDirty() self._q2dirty = true end
 
 local function intersectRect(ax, ay, aw, ah, bx, by, bw, bh)
   local x0, y0 = max(ax, bx), max(ay, by)
@@ -982,27 +1145,24 @@ local function intersectRect(ax, ay, aw, ah, bx, by, bw, bh)
   return x0, y0, x1 - x0, y1 - y0
 end
 
--- The default draw: the sprite's image (or imagetable frame, or tilemap)
--- at the sprite's origin, in its own coordinates.
+-- The default draw: the image (or tilemap) at the sprite's origin.
 function spritelib:draw(x, y, w, h)
-  local image = self.image
-  if image == nil and self.imagetable ~= nil then
-    image = self.imagetable:getImage(self.imageIndex or 1)
-  end
-  if image ~= nil then
-    local mode = gfx.getImageDrawMode()
-    if self.drawMode ~= nil and self.drawMode ~= 0 then gfx.setImageDrawMode(self.drawMode) end
-    local angle, sx, sy = self._rotation or 0, self._scale or 1, self._yscale or self._scale or 1
+  local img = imageOf(self)
+  if img ~= nil then
+    local mode = self._q2mode or 0
+    local previous
+    if mode ~= 0 then previous = gfx.getImageDrawMode(); gfx.setImageDrawMode(mode) end
+    local angle, sx, sy = self._q2rot or 0, self._q2sx or 1, self._q2sy or self._q2sx or 1
     if angle ~= 0 then
-      image:drawRotated(self.width / 2, self.height / 2, angle, sx, sy)
+      img:drawRotated(self.width / 2, self.height / 2, angle, sx, sy)
     elseif sx ~= 1 or sy ~= 1 then
-      image:drawScaled(0, 0, sx, sy)
+      img:drawScaled(0, 0, sx, sy)
     else
-      image:draw(0, 0, self.flip or 0)
+      img:draw(0, 0, self._q2flip or 0)
     end
-    if self.drawMode ~= nil and self.drawMode ~= 0 then gfx.setImageDrawMode(mode) end
-  elseif self.tilemap ~= nil then
-    self.tilemap:draw(0, 0)
+    if previous then gfx.setImageDrawMode(previous) end
+  elseif self._q2map ~= nil then
+    self._q2map:draw(0, 0)
   end
 end
 
@@ -1011,54 +1171,46 @@ function spritelib.update()
   if updating then return end
   updating = true
   local all = spritelib.getAllSprites()
-  table.sort(all, function(a, b)
-    local za, zb = a.zIndex or 0, b.zIndex or 0
-    if za ~= zb then return za < zb end
-    return (a._seq or 0) < (b._seq or 0)
-  end)
   for i = 1, #all do
     local s = all[i]
-    if not s._noUpdates and s.update then s:update() end
+    if sprites[s] and not s._q2noupd and s.update then s:update() end
   end
-  -- Sprites removed during update are gone from the list: refetch.
-  local present = {}
-  for _, s in ipairs(spritelib.getAllSprites()) do present[s] = true end
+  all = spritelib.getAllSprites()
+  table.sort(all, function(a, b)
+    local za, zb = a._q2z or 0, b._q2z or 0
+    if za ~= zb then return za < zb end
+    return (a._q2seq or 0) < (b._q2seq or 0)
+  end)
 
   local ox, oy = gfx.getDrawOffset()
-  -- Which areas changed: each sprite's old and new place when anything
-  -- about it changed, and sprites that came or went.
-  local now = {}
+  local now = setmetatable({}, {__mode = "k"})
   for i = 1, #all do
     local s = all[i]
-    if present[s] then
-      local visible = s.visible ~= false
-      local x, y, w, h = screenRect(s, ox, oy)
-      local image = s.image or (s.imagetable and s.imagetable:getImage(s.imageIndex or 1)) or s.tilemap
-      local before = drawn[s]
-      local state = {x, y, w, h, visible, image, s.flip, s.drawMode, s._rotation, s._scale, s.zIndex}
-      local changed = before == nil or s._forceDirty or s._always
-      if not changed then
-        for k = 1, #state do if before[k] ~= state[k] then changed = true break end end
-      end
-      if changed then
-        if before and before[5] then addDirty(before[1], before[2], before[3], before[4]) end
-        if visible then addDirty(x, y, w, h) end
-      end
-      s._forceDirty = nil
-      now[s] = state
+    local x, y, w, h = s:getBounds()
+    if not s._q2ido then x, y = x + ox, y + oy end
+    local visible = not s._q2hidden
+    local state = {x, y, w, h, visible, imageOf(s) or s._q2map, s._q2flip, s._q2mode,
+                   s._q2rot, s._q2sx, s._q2z}
+    local before = drawn[s]
+    local changed = before == nil or s._q2dirty or s._q2always
+    if not changed then
+      for k = 1, #state do if before[k] ~= state[k] then changed = true break end end
     end
+    if changed then
+      if before and before[5] then addDirty(before[1], before[2], before[3], before[4]) end
+      if visible then addDirty(x, y, w, h) end
+    end
+    s._q2dirty = nil
+    now[s] = state
   end
   for s, before in pairs(drawn) do
     if not now[s] and before[5] then addDirty(before[1], before[2], before[3], before[4]) end
   end
-  drawn = setmetatable(now, {__mode = "k"})
+  drawn = now
 
-  if spritelib._fullRedraw then fullRedraw = true; spritelib._fullRedraw = nil end
   local area = 0
   for _, r in ipairs(dirty) do area = area + r[3] * r[4] end
-  if fullRedraw or area > SCREEN_W * SCREEN_H * 0.6 then
-    dirty = {{0, 0, SCREEN_W, SCREEN_H}}
-  end
+  if fullRedraw or area > SCREEN_W * SCREEN_H * 0.6 then dirty = {{0, 0, SCREEN_W, SCREEN_H}} end
   fullRedraw = false
 
   local cx, cy, cw, ch = gfx.getScreenClipRect()
@@ -1075,7 +1227,7 @@ function spritelib.update()
         gfx.setDrawOffset(0, 0)
         gfx.setScreenClipRect(rx, ry, rw, rh)
       elseif background ~= gfx.kColorClear then
-        local color = gfx.getColor and gfx.getColor() or gfx.kColorBlack
+        local color = gfx.getColor()
         gfx.setColor(background)
         gfx.fillRect(rx, ry, rw, rh)
         gfx.setColor(color)
@@ -1083,22 +1235,22 @@ function spritelib.update()
       for i = 1, #all do
         local s = all[i]
         local state = now[s]
-        if state and state[5] and s.draw then
+        if state[5] and s.draw then
           local ix, iy, iw, ih = intersectRect(state[1], state[2], state[3], state[4], rx, ry, rw, rh)
           if ix then
             local sx, sy = floor(state[1]), floor(state[2])
-            gfx.pushContext()
-            gfx.setDrawOffset(sx, sy)
             local kx, ky, kw, kh = ix, iy, iw, ih
-            if s._clip then
-              kx, ky, kw, kh = intersectRect(kx, ky, kw, kh, s._clip[1] + sx, s._clip[2] + sy,
-                                             s._clip[3], s._clip[4])
+            if s._q2clip then
+              local c = s._q2clip
+              kx, ky, kw, kh = intersectRect(kx, ky, kw, kh, c[1] + sx, c[2] + sy, c[3], c[4])
             end
             if kx then
+              gfx.pushContext()
+              gfx.setDrawOffset(sx, sy)
               gfx.setScreenClipRect(kx, ky, kw, kh)
               s:draw(ix - sx, iy - sy, iw, ih)
+              gfx.popContext()
             end
-            gfx.popContext()
           end
         end
       end
@@ -1114,9 +1266,8 @@ function spritelib.update()
   updating = false
 end
 
-local removeAll = spritelib.removeAll
 function spritelib.removeAll()
-  removeAll()
+  sprites = {}
   backgroundCallback = nil
   fullRedraw = true
 end
@@ -1302,11 +1453,6 @@ do
     if type(mode) == "string" then mode = modes[mode] or modes[mode:lower()] or 0 end
     return setMode(mode)
   end
-  local spriteSetMode = spritelib.setImageDrawMode
-  function spritelib:setImageDrawMode(mode)
-    if type(mode) == "string" then mode = modes[mode] or modes[mode:lower()] or 0 end
-    return spriteSetMode(self, mode)
-  end
 end
 
 function gfx.drawPixel(x, y)
@@ -1317,7 +1463,7 @@ end
 do
   local drawLine = gfx.drawLine
   function gfx.drawLine(a, b, c, d, e)
-    if type(a) == "table" then return drawLine(a.x1, a.y1, a.x2, a.y2, b) end
+    if type(a) ~= "number" then return drawLine(a.x1, a.y1, a.x2, a.y2, b) end
     return drawLine(a, b, c, d, e)
   end
 end
@@ -1809,20 +1955,28 @@ do
     end
     return g
   end
+  -- Every cell is a node; only included ones (all, without the list) are
+  -- connected to their included neighbours.
   function pathfinder.graph.new2DGrid(width, height, allowDiagonals, includedNodes)
     local g = setmetatable({_nodes = {}, _byId = {}, _w = width, _h = height}, graphClass)
+    local function included(x, y)
+      return includedNodes == nil or includedNodes[(y - 1) * width + x] == 1
+    end
+    for y = 1, height do
+      for x = 1, width do g:addNewNode((y - 1) * width + x, x, y) end
+    end
     for y = 1, height do
       for x = 1, width do
-        local id = (y - 1) * width + x
-        if includedNodes == nil or includedNodes[id] == 1 then g:addNewNode(id, x, y) end
-      end
-    end
-    for _, n in ipairs(g._nodes) do
-      for dy = -1, 1 do
-        for dx = -1, 1 do
-          if (dx ~= 0 or dy ~= 0) and (allowDiagonals or dx == 0 or dy == 0) then
-            local other = g:nodeWithXY(n.x + dx, n.y + dy)
-            if other then n:addConnection(other, (dx ~= 0 and dy ~= 0) and 14 or 10) end
+        if included(x, y) then
+          local n = g._byId[(y - 1) * width + x]
+          for dy = -1, 1 do
+            for dx = -1, 1 do
+              local nx, ny = x + dx, y + dy
+              if (dx ~= 0 or dy ~= 0) and (allowDiagonals or dx == 0 or dy == 0) and
+                 nx >= 1 and nx <= width and ny >= 1 and ny <= height and included(nx, ny) then
+                n:addConnection(g._byId[(ny - 1) * width + nx], (dx ~= 0 and dy ~= 0) and 14 or 10)
+              end
+            end
           end
         end
       end
@@ -1852,6 +2006,10 @@ do
   function graphClass:allNodes() return self._nodes end
   function graphClass:nodeWithID(id) return self._byId[id] end
   function graphClass:nodeWithXY(x, y)
+    if self._w and x >= 1 and y >= 1 and x <= self._w and y <= self._h then
+      local n = self._byId[(y - 1) * self._w + x]
+      if n and n.x == x and n.y == y then return n end
+    end
     for _, n in ipairs(self._nodes) do if n.x == x and n.y == y then return n end end
     return nil
   end
