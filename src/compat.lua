@@ -1316,7 +1316,10 @@ function spritelib.update()
     end
   end
   if debugging then
-    print("  black after drawing " .. native.screenBlack())
+    local calls = {}
+    for k, v in pairs(pd._q2calls or {}) do calls[#calls + 1] = k .. "=" .. v end
+    table.sort(calls)
+    print("  black after drawing " .. native.screenBlack() .. "; calls so far: " .. table.concat(calls, " "))
     pd._q2frameDebug = true
   end
   dirty = {}
@@ -2187,4 +2190,25 @@ do
     for i, n in ipairs(path) do ids[i] = n.id end
     return ids
   end
+end
+
+
+-- Q2_DEBUG_SPRITES: count drawing calls, for the compatibility report.
+if native.env("Q2_DEBUG_SPRITES") then
+  pd._q2calls = {}
+  local function counted(tbl, name, label)
+    local fn = tbl[name]
+    if type(fn) ~= "function" then return end
+    tbl[name] = function(...)
+      pd._q2calls[label] = (pd._q2calls[label] or 0) + 1
+      return fn(...)
+    end
+  end
+  for _, n in ipairs({"fillRect", "drawRect", "drawLine", "drawPolygon", "fillPolygon", "drawText",
+                      "drawCircleAtPoint", "fillCircleAtPoint", "drawEllipseInRect", "clear",
+                      "setColor", "setLineWidth", "drawPixel", "fillTriangle"}) do
+    counted(gfx, n, n)
+  end
+  counted(gfx.image, "draw", "image:draw")
+  counted(gfx.image, "drawRotated", "image:drawRotated")
 end
