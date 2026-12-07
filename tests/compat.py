@@ -92,6 +92,33 @@ def source_context(detail, roots):
     return "\n".join(dict.fromkeys(lines))
 
 
+def thumbnail(pbm, columns=100, rows=30):
+    """The frame as text, for the log: '#' mostly black, '+' some, ' ' white."""
+    try:
+        data = pbm.read_bytes()
+        parts = data.split(b"\n", 2)
+        width, height = (int(v) for v in parts[1].split())
+        bits = parts[2]
+        stride = (width + 7) // 8
+        lines = []
+        for r in range(rows):
+            line = ""
+            for c in range(columns):
+                x0, x1 = c * width // columns, (c + 1) * width // columns
+                y0, y1 = r * height // rows, (r + 1) * height // rows
+                black = total = 0
+                for y in range(y0, y1):
+                    for x in range(x0, x1):
+                        black += (bits[y * stride + x // 8] >> (7 - x % 8)) & 1
+                        total += 1
+                f = black / max(total, 1)
+                line += "#" if f > 0.66 else "+" if f > 0.33 else "." if f > 0.05 else " "
+            lines.append("|" + line + "|")
+        return "\n".join(lines)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def run_game(player, wrapper, bundle, out, name, frames):
     frame = out / (name + ".pbm")
     card = out / "card" / name
@@ -116,6 +143,7 @@ def run_game(player, wrapper, bundle, out, name, frames):
     if unimplemented:
         detail += "\nunimplemented: " + ", ".join(unimplemented)
     ratio = blank_ratio(frame) if frame.exists() else None
+    picture = thumbnail(frame) if frame.exists() else ""
     # How much of the screen is black every 100 frames: shows whether a
     # game drew at all, and when it stopped.
     over_time = []
@@ -127,6 +155,8 @@ def run_game(player, wrapper, bundle, out, name, frames):
             snap.unlink()
     if over_time:
         detail += "\nblack over time: " + " ".join(over_time)
+    if picture:
+        detail += "\nlast frame:\n" + picture
     return status, detail, ratio
 
 
@@ -170,6 +200,7 @@ def main():
             entries.append((name, "lua", dest / folder))
 
     rows = []
+    detail_rows = {}
     for name, kind, where in entries:
         if kind == "clone-failed":
             rows.append((name, "clone failed", where, None))
@@ -198,10 +229,11 @@ def main():
         rows.append((name, status, detail, ratio))
         print("COMPAT %-28s %-12s %s" % (name, status, detail.splitlines()[0] if detail else ""),
               flush=True)
+        detail_rows[name] = detail
 
     report = ["| game | status | detail |", "| --- | --- | --- |"]
     for name, status, detail, ratio in rows:
-        short = (detail or "").replace("|", "/").replace("\n", " <br> ")[:700]
+        short = (detail or "").split("\nlast frame:")[0].replace("|", "/").replace("\n", " <br> ")[:700]
         report.append("| %s | %s | %s |" % (name, status, short))
     counts = {}
     for _, status, _, _ in rows:
@@ -211,8 +243,7 @@ def main():
     (out / "results.md").write_text(text)
     print("\n" + text)
     for name, status, detail, _ in rows:
-        if status in ("error", "timeout", "build failed", "blank"):
-            print("==== %s (%s)\n%s\n" % (name, status, detail))
+        print("==== %s (%s)\n%s\n" % (name, status, detail))
     step = os.environ.get("GITHUB_STEP_SUMMARY")
     if step:
         with open(step, "a") as fh:
