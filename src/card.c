@@ -2206,6 +2206,10 @@ static int update_game(lua_State *lua)
     if (!lua_isfunction(lua, -1))
         return luaL_error(lua, "game did not define playdate.update");
     lua_call(lua, 0, 0);
+    /* Contexts a frame left pushed are dropped, so drawing goes back to
+     * the screen (Core Fault pushes twice where it means to pop). */
+    while (gfx.stack_top > 0)
+        pop_context(lua);
     return 0;
 }
 

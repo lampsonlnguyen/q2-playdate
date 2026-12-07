@@ -844,12 +844,9 @@ function spritelib:getBounds()
   return self.x - self._q2cx * self.width, self.y - self._q2cy * self.height, self.width, self.height
 end
 function spritelib:getBoundsRect() return geo.rect.new(self:getBounds()) end
+-- The position stays; the sprite moves around it.
 function spritelib:setCenter(x, y)
-  local bx, by = self:getBounds()
   self._q2cx, self._q2cy = x, y
-  -- The SDK keeps the bounds where they were: the position moves.
-  rawset(self, "x", bx + x * self.width)
-  rawset(self, "y", by + y * self.height)
 end
 function spritelib:getCenter() return self._q2cx, self._q2cy end
 function spritelib:getCenterPoint() return geo.point.new(self._q2cx, self._q2cy) end
