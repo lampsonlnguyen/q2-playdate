@@ -65,6 +65,13 @@ assert(json.encodeToFile("Pretty.json", true, {a = 1}), "encodeToFile pretty=tru
 assert(json.decodeFile("Pretty.json").a == 1, "pretty round-trip")
 assert(json.encodeToFile("TwoArg.json", {b = 2}), "encodeToFile two-arg")
 assert(json.decodeFile("TwoArg.json").b == 2, "two-arg round-trip")
+-- File objects the game opened itself (Super Corporate Tax Evader)
+local out = playdate.file.open("Handle.json", playdate.file.kFileWrite)
+assert(json.encodeToFile(out, false, {c = 3}), "encodeToFile file object")
+out:close()
+local inp = playdate.file.open("Handle.json")
+assert(json.decodeFile(inp).c == 3, "decodeFile file object")
+inp:close()
 assert(not json.encodeToFile("Bad.json", false, function() end), "encodeToFile bad value false")
 -- final compact write so the byte-exact check below sees the round-trip file
 assert(json.encodeToFile("Achievements.json", ach), "encodeToFile final")

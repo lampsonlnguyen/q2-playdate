@@ -2068,6 +2068,11 @@ do
     -- dialog image so): a zero size makes a 1-pixel image, not an error.
     if a == 0 and type(b) == "number" then a = 1 end
     if b == 0 and type(a) == "number" then b = 1 end
+    if type(a) == "number" and type(b) == "number" then
+      local ok, img = pcall(newImage, a, b, ...)
+      if ok then return img end
+      error(string.format("%s (%s x %s)", tostring(img), tostring(a), tostring(b)), 2)
+    end
     if type(a) ~= "string" then return newImage(a, b, ...) end
     local rest = {b, ...}
     for _, path in ipairs(variants(a)) do

@@ -247,11 +247,32 @@ end
 -- optional, so encodeToFile(path, table) also works. The earlier
 -- (table, path) order was wrong and made XTRIS fail at load with
 -- "bad argument #1 to 'open' (string expected, got boolean)".
+-- Either takes a path or a playdate.file.file the game opened (Super
+-- Corporate Tax Evader opens the file itself); a file the game passed in
+-- is left open for it to close.
+local function readAll(file)
+  local parts = {}
+  while true do
+    local chunk = file:read(65536)
+    if chunk == nil or chunk == "" then break end
+    parts[#parts + 1] = chunk
+    if #chunk < 65536 then break end
+  end
+  return table.concat(parts)
+end
+
 function json.decodeFile(path)
-  local file = pd.file.open(path)
-  if not file then return nil end
-  local data = file:read()
-  file:close()
+  local file, data
+  if type(path) == "string" then
+    file = pd.file.open(path)
+    if not file then return nil end
+    data = readAll(file)
+    file:close()
+  elseif path ~= nil then
+    data = readAll(path)
+  else
+    return nil
+  end
   if data == nil then return nil end
   local ok, value = pcall(decode, data)
   if not ok then return nil end
@@ -264,6 +285,11 @@ function json.encodeToFile(path, pretty, value)
   end
   local ok, encoded = pcall(pretty and json.encodePretty or json.encode, value)
   if not ok then return false end
+  if type(path) ~= "string" then
+    if path == nil then return false end
+    path:write(encoded)
+    return true
+  end
   local file = pd.file.open(path, pd.file.kFileWrite)
   if not file then return false end
   file:write(encoded)
