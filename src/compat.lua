@@ -1762,6 +1762,10 @@ do
   end
   local newImage = image.new
   function image.new(a, b, ...)
+    -- An empty line of text measures 0 wide (Propeller Rat sizes its
+    -- dialog image so): a zero size makes a 1-pixel image, not an error.
+    if a == 0 and type(b) == "number" then a = 1 end
+    if b == 0 and type(a) == "number" then b = 1 end
     if type(a) ~= "string" then return newImage(a, b, ...) end
     local rest = {b, ...}
     for _, path in ipairs(variants(a)) do

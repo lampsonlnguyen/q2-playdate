@@ -229,8 +229,13 @@ static int import_chunk(lua_State *lua)
     const unsigned char *pdz = lua_touserdata(lua, lua_upvalueindex(1));
     int flag = read_le32(pdz + offset) & 15;
     lua_getfield(lua, lua_upvalueindex(3), name);
-    if (lua_toboolean(lua, -1))
-        return flag == 1 ? 0 : 1;
+    if (lua_toboolean(lua, -1)) {
+        /* Already imported: a Lua file gives what it returned the first
+         * time (true if nothing). */
+        if (flag == 1 && lua_isboolean(lua, -1))
+            return 0;
+        return 1;
+    }
     lua_pop(lua, 1);
     lua_pushboolean(lua, 1);
     lua_setfield(lua, lua_upvalueindex(3), name);
@@ -304,9 +309,16 @@ static int import_chunk(lua_State *lua)
         return 1;
     }
 
+    /* import returns what the file returns (Playnote Studio registers its
+     * scenes as `home = import "scenes/Home"`). */
     const char *error = load_chunk(lua, pdz, offset, name);
-    if (!error && lua_pcall(lua, 0, 0, 0) == LUA_OK)
-        return 0;
+    if (!error && lua_pcall(lua, 0, 1, 0) == LUA_OK) {
+        if (lua_isnil(lua, -1))
+            return 0;
+        lua_pushvalue(lua, -1);
+        lua_setfield(lua, lua_upvalueindex(3), name);
+        return 1;
+    }
 
     lua_pushnil(lua);
     lua_setfield(lua, lua_upvalueindex(3), name);
