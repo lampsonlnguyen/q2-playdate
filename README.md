@@ -39,6 +39,19 @@ python3 tools/launch_anim.py my-console.gif launch.q2la --screen X,Y,W,H --title
 
 `q2-playdate --launch-preview Game.pdx outdir [launch.q2la]` writes the animation for a game as PPM files, named with how long each stays up (`Q2_POPUP` sets the theme).
 
+## Lua games
+
+The Lua API beyond what CoreLibs (which pdc compiles into every game) provides is in `src/compat.lua`, `src/runtime.c`, `src/card.c` and `src/image.c`:
+
+- **Input:** button `Down`/`Up`/`Held` callbacks and `cranked`, through the `playdate.inputHandlers` stack (with masking); `getButtonState`, `getCrankPosition`, `getCrankChange` with its accelerated change; `stop`/`start`/`wait`, `exitToLauncher`, `gameWillPause`/`Resume`/`Terminate`. A game's System-menu items (plain, checkmark and options) appear in the Q2 pause menu.
+- **Sprites:** the display list with dirty-rect redraw over the background colour or `setBackgroundDrawingCallback`; `draw(x, y, w, h)` in the sprite's own coordinates with the game's graphics state; subclassed sprites (CoreLibs `class`), tags, rotation and scale, flips (also named), group masks, collide rects (`getCollideRect` returns a rect), queries (in rect, at point, along a line, with entry and exit points), `setAlwaysRedraw`, wall and empty collision sprites, `spriteWithText`. The runtime keeps its state in `_q2...` fields, so a game's own fields can't collide with it.
+- **Geometry:** `vector2D`, `lineSegment`, `arc`, `polygon` and `affineTransform` (userdata, as CoreLibs expects), plus point and rect extras.
+- **Drawing:** polygons (even-odd and non-zero fill), triangles, arcs, pixels, sine waves, stencil images and patterns, `perlin`, named draw modes, `imagetable[n]`, `image.width`/`height`, `drawCentered`/`Anchored`/`Tiled`, `transformedImage`/`drawWithTransform`, `blurredImage`, `blendWithImage`, `drawSampled` (an approximation of the tilt), `checkAlphaCollision`, `imageWithText`. `setDrawOffset` moves drawing the right way, the default colour is black, `setClipRect` is in world coordinates and `setScreenClipRect` in the screen's; a frame's unpopped graphics contexts are dropped.
+- **Sound:** synths play their waveform (square, triangle, sine, noise, sawtooth) through an ADSR envelope; instruments play through their synths; sequences, tracks, LFOs, envelopes and effects are accepted silently.
+- **Other:** `pathfinder` graphs with A*, `playdate.file.run` for pdc-compiled `.pdz` files, the runtime's `table` helpers and `printTable`, GMT and epoch time, image and imagetable paths with `.png` or `-table-W-H`.
+
+The **Game compatibility** workflow (`tests/compat.py`) builds the Playdate SDK's Lua examples and a list of open-source games with the real `pdc` and runs each headless for 900 frames with buttons pressed and the crank turning. Its log reports, per game, whether it runs, the error and the source lines it points at, how much of the screen is black over time, the display list and drawing calls at a sample frame, and the last frame as text. Headless runs take `Q2_FRAMES`, `Q2_BUTTONS`, `Q2_CRANK`, `Q2_FRAME_OUT` and `Q2_FRAME_EVERY` for Lua games as for C games.
+
 ## C games
 
 A C game's `pdex.bin` is loaded at the Playdate's addresses, relocated, and run as Cortex-M7 Thumb code in Unicorn. API calls land on an unmapped trap page; the player decodes the arguments with the ARM hard-float calling convention (floats and `PDRect` in VFP registers, variadic calls in core registers) and answers them on the host. Implemented:
