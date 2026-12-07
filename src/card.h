@@ -21,6 +21,8 @@ enum {
 };
 
 int card_run(void);
+/* Headless: one frame of a Lua game with these buttons and crank turn. */
+int card_lua_step(lua_State *lua, unsigned buttons, double crank, char *error, size_t size);
 /* Headless: the launch animation for a bundle as PPM files (see card.c). */
 int card_launch_preview(const char *bundle, const char *outdir, const char *anim);
 /* Install the playdate API (graphics, display, runtime) on the

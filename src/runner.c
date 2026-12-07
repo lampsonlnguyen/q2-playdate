@@ -592,26 +592,40 @@ int main(int argc, char **argv)
         native_game_close();
         return EXIT_FAILURE;
     }
-    /* Headless smoke test: run a few frames through playdate.update,
-     * advancing the game clock each frame like the card runner does. */
+    /* Headless run: Q2_FRAMES frames (default 5) through the card's own
+     * frame step (input callbacks, playdate.update, the game clock), with
+     * buttons from Q2_BUTTONS and the crank turning Q2_CRANK degrees a
+     * frame, as for native games. */
+    const char *env = getenv("Q2_FRAMES");
+    int total = env ? atoi(env) : 5;
+    env = getenv("Q2_CRANK");
+    double crank = env ? atof(env) : 0.0;
+    const char *script = getenv("Q2_BUTTONS");
+    unsigned buttons = 0;
     int frames = 0;
-    for (; frames < 5; frames++) {
-        lua_getglobal(lua, "playdate");
-        lua_getfield(lua, -1, "update");
-        if (!lua_isfunction(lua, -1)) {
-            lua_pop(lua, 2);
-            break;
+    lua_getglobal(lua, "playdate");
+    lua_getfield(lua, -1, "update");
+    int has_update = lua_isfunction(lua, -1);
+    lua_pop(lua, 2);
+    for (; has_update && frames < total; frames++) {
+        for (const char *p = script; p && *p;) {
+            int at = atoi(p);
+            const char *colon = strchr(p, ':');
+            if (!colon)
+                break;
+            if (at == frames)
+                buttons = (unsigned)strtoul(colon + 1, NULL, 0);
+            const char *comma = strchr(colon, ',');
+            p = comma ? comma + 1 : NULL;
         }
-        lua_remove(lua, -2);
-        native_game_lua_frame(0, 0.0f);
-        if (lua_pcall(lua, 0, 0, 0) != LUA_OK) {
-            fprintf(stderr, "frame %d: %s\n", frames, lua_tostring(lua, -1));
-            lua_pop(lua, 1);
+        char failure[2048];
+        if (card_lua_step(lua, buttons, crank, failure, sizeof failure) != 0) {
+            fprintf(stderr, "frame %d: %s\n", frames, failure);
+            card_frame_out();
             lua_close(lua);
             native_game_close();
             return EXIT_FAILURE;
         }
-        runtime_tick();
     }
     card_frame_out();
     lua_close(lua);

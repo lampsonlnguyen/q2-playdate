@@ -13,6 +13,7 @@
 #include "video.h"
 #include "runtime.h"
 #include "launch_anim.h"
+#include "compat_lua.h"
 #include "lauxlib.h"
 
 #include <errno.h>
@@ -102,6 +103,12 @@ typedef struct GfxContext {
 
 static GfxContext gfx;
 static double crank_change;
+static int traceback_handler(lua_State *lua);
+static int update_game(lua_State *lua);
+/* The crank's turn this frame (crank_change is what getCrankChange has
+ * not taken yet), and a game's exitToLauncher. */
+static double crank_frame;
+static int exit_requested;
 static unsigned physical, touch, pressed, released;
 
 /* The screen drawing target, rebuilt whenever the scale changes. */
@@ -1179,6 +1186,60 @@ static int get_crank_change(lua_State *lua)
     return 1;
 }
 
+static int helper_pressed(lua_State *lua) { lua_pushinteger(lua, pressed); return 1; }
+static int helper_released(lua_State *lua) { lua_pushinteger(lua, released); return 1; }
+
+static int helper_clock(lua_State *lua)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    lua_pushinteger(lua, (lua_Integer)now.tv_sec * 1000 + now.tv_nsec / 1000000);
+    return 1;
+}
+
+static int helper_unix_time(lua_State *lua)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_REALTIME, &now);
+    lua_pushinteger(lua, (lua_Integer)now.tv_sec);
+    lua_pushinteger(lua, now.tv_nsec / 1000000);
+    return 2;
+}
+
+/* The local zone's offset from UTC, in seconds. */
+static int helper_zone_offset(lua_State *lua)
+{
+    time_t now = time(NULL);
+    struct tm local, utc;
+    localtime_r(&now, &local);
+    gmtime_r(&now, &utc);
+    utc.tm_isdst = local.tm_isdst;
+    /* mktime reads the UTC fields as local time: the difference is the
+     * zone's offset. */
+    lua_pushinteger(lua, (lua_Integer)(now - mktime(&utc)));
+    return 1;
+}
+
+/* playdate.wait: blocks, as on the Playdate (capped at 10 s). */
+static int helper_wait(lua_State *lua)
+{
+    lua_Integer ms = luaL_optinteger(lua, 1, 0);
+    if (ms > 10000)
+        ms = 10000;
+    if (ms > 0 && !getenv("Q2_FRAMES")) {
+        struct timespec delay = {(time_t)(ms / 1000), (long)(ms % 1000) * 1000000L};
+        nanosleep(&delay, NULL);
+    }
+    return 0;
+}
+
+static int helper_exit(lua_State *lua)
+{
+    (void)lua;
+    exit_requested = 1;
+    return 0;
+}
+
 void card_lua_init(lua_State *lua)
 {
     /* Headless runs never launch through the library: set up the screen. */
@@ -1294,6 +1355,51 @@ void card_lua_init(lua_State *lua)
     image_install(lua);
     video_install(lua);
     runtime_install(lua);
+
+    /* src/compat.lua: input callbacks and handlers, the crank, system
+     * functions, table helpers. */
+    static const luaL_Reg helpers[] = {
+        {"pressed", helper_pressed}, {"released", helper_released},
+        {"takeCrank", get_crank_change}, {"clock", helper_clock},
+        {"unixTime", helper_unix_time}, {"zoneOffset", helper_zone_offset}, {"wait", helper_wait},
+        {"exitToLauncher", helper_exit},
+        {NULL, NULL}
+    };
+    if (luaL_loadbuffer(lua, compat_lua, sizeof compat_lua - 1, "=q2-compat") == LUA_OK) {
+        lua_pushvalue(lua, -2);
+        luaL_newlib(lua, helpers);
+        if (lua_pcall(lua, 2, 0, 0) != LUA_OK) {
+            fprintf(stderr, "Q2 Lua compat: %s\n", lua_tostring(lua, -1));
+            lua_pop(lua, 1);
+        }
+    } else {
+        fprintf(stderr, "Q2 Lua compat: %s\n", lua_tostring(lua, -1));
+        lua_pop(lua, 1);
+    }
+}
+
+/* Headless runs (runner.c): one frame of a Lua game with these buttons
+ * down and the crank turned this far, as the card runs it. 0, or -1 with
+ * the error in `error`. */
+int card_lua_step(lua_State *lua, unsigned buttons, double crank, char *error, size_t size)
+{
+    set_buttons(&physical, buttons);
+    crank_change += crank;
+    crank_frame += crank;
+    native_game_lua_frame(physical | touch, (float)crank);
+    lua_pushcfunction(lua, traceback_handler);
+    lua_pushcfunction(lua, update_game);
+    int result = 0;
+    if (lua_pcall(lua, 0, 0, -2) != LUA_OK) {
+        const char *message = lua_tostring(lua, -1);
+        snprintf(error, size, "%s", message ? message : "Lua update failed");
+        result = -1;
+        lua_pop(lua, 1);
+    }
+    lua_pop(lua, 1);
+    runtime_tick();
+    pressed = released = 0;
+    return result;
 }
 
 static int open_input(void)
@@ -1875,11 +1981,55 @@ static int traceback_handler(lua_State *lua)
     return 1;
 }
 
+/* Calls playdate.<name>() if the game defined it; errors are logged, not
+ * fatal (the game is pausing or closing). */
+static void playdate_callback(lua_State *lua, const char *name)
+{
+    if (!lua)
+        return;
+    lua_getglobal(lua, "playdate");
+    if (lua_istable(lua, -1)) {
+        lua_getfield(lua, -1, name);
+        if (lua_isfunction(lua, -1)) {
+            if (lua_pcall(lua, 0, 0, 0) != LUA_OK) {
+                fprintf(stderr, "q2-playdate %s: %s\n", name, lua_tostring(lua, -1));
+                lua_pop(lua, 1);
+            }
+        } else {
+            lua_pop(lua, 1);
+        }
+    }
+    lua_pop(lua, 1);
+}
+
 static int update_game(lua_State *lua)
 {
     lua_getglobal(lua, "playdate");
     if (!lua_istable(lua, -1))
         return luaL_error(lua, "game replaced the playdate table");
+    /* Button and crank callbacks first (src/compat.lua), as the SDK
+     * calls them before update. */
+    lua_getfield(lua, -1, "_q2input");
+    if (lua_isfunction(lua, -1)) {
+        lua_pushinteger(lua, physical | touch);
+        lua_pushinteger(lua, pressed);
+        lua_pushinteger(lua, released);
+        lua_pushnumber(lua, crank_frame);
+        crank_frame = 0;
+        lua_call(lua, 4, 0);
+    } else {
+        lua_pop(lua, 1);
+    }
+    lua_getfield(lua, -1, "_q2stopped");
+    if (lua_isfunction(lua, -1)) {
+        lua_call(lua, 0, 1);
+        int stopped = lua_toboolean(lua, -1);
+        lua_pop(lua, 1);
+        if (stopped)
+            return 0;
+    } else {
+        lua_pop(lua, 1);
+    }
     /* The SDK clears the clip rect at the start of each update. */
     gfx.clip_w = gfx.clip_h = -1;
     lua_getfield(lua, -1, "update");
@@ -2000,9 +2150,10 @@ static int run_library(int fd, Display *display)
                 continue;
             message[length] = '\0';
             if (sscanf(message, "w %d", &value) == 1 && value >= -2000 && value <= 2000) {
-                if (playing && !menu)
+                if (playing && !menu) {
                     crank_change -= value * 1.8;
-                else if (!playing && !error[0]) {
+                    crank_frame -= value * 1.8;
+                } else if (!playing && !error[0]) {
                     wheel -= value;
                     while (wheel >= 26 || wheel <= -26) {
                         int direction = wheel > 0 ? 1 : -1;
@@ -2034,6 +2185,7 @@ static int run_library(int fd, Display *display)
                     if (value == BACK_KEY) {
                         menu = 0;
                         native_game_pause(0);
+                        playdate_callback(lua, "gameWillResume");
                     }
                     if (value == CENTRE_KEY)
                         library = 1;
@@ -2063,7 +2215,8 @@ static int run_library(int fd, Display *display)
                     runtime_silence();
                     native_game_pause(1);
                     physical = touch = pressed = released = 0;
-                    crank_change = 0;
+                    crank_change = crank_frame = 0;
+                    playdate_callback(lua, "gameWillPause");
                 }
             } else if (type == 'd') {
                 touch_start = x >= 0 && x < GAME_WIDTH ? x : -1;
@@ -2081,6 +2234,7 @@ static int run_library(int fd, Display *display)
                     if (logical_y >= 64 && logical_y < 100) {
                         menu = 0;
                         native_game_pause(0);
+                        playdate_callback(lua, "gameWillResume");
                     }
                     else if (logical_y >= 100 && logical_y < 140)
                         library = 1;
@@ -2098,10 +2252,15 @@ static int run_library(int fd, Display *display)
                 }
             }
         } while (now_ms() < start + budget && !launch && !library && !quit && !get_games);
+        if (exit_requested && lua) {
+            exit_requested = 0;
+            library = 1;
+        }
         if (quit)
             break;
         if (library) {
             report_run(frames, work, peak);
+            playdate_callback(lua, "gameWillTerminate");
             if (lua)
                 lua_close(lua);
             lua = NULL;
@@ -2126,7 +2285,8 @@ static int run_library(int fd, Display *display)
             }
             back_since = -1;
             physical = touch = pressed = released = 0;
-            crank_change = 0;
+            crank_change = crank_frame = 0;
+            exit_requested = 0;
             frames = 0;
             work = peak = 0;
             display_scale = 1;
@@ -2172,6 +2332,7 @@ static int run_library(int fd, Display *display)
 
     if (lua || native_game_running())
         report_run(frames, work, peak);
+    playdate_callback(lua, "gameWillTerminate");
     if (lua)
         lua_close(lua);
     native_game_close();
