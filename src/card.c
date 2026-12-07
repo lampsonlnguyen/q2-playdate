@@ -130,7 +130,7 @@ static void gfx_reset(void)
 {
     gfx.stack_top = 0;
     gfx_use_screen();
-    gfx.color = 1;
+    gfx.color = 0;  /* the SDK draws in black until told otherwise */
     gfx.draw_mode = 0;
     gfx.offset_x = gfx.offset_y = 0;
     gfx.clip_x = gfx.clip_y = 0;
@@ -227,8 +227,8 @@ static void gfx_put(int x, int y)
 {
     DrawTarget *target = &gfx.target;
     if (target->screen) {
-        x -= gfx.offset_x;
-        y -= gfx.offset_y;
+        x += gfx.offset_x;
+        y += gfx.offset_y;
     }
     if (gfx.clip_w >= 0 && (x < gfx.clip_x || x >= gfx.clip_x + gfx.clip_w ||
                             y < gfx.clip_y || y >= gfx.clip_y + gfx.clip_h))
@@ -499,8 +499,8 @@ static int fill_rect(lua_State *lua)
     int64_t height = check_coord(lua, 4);
     DrawTarget *target = &gfx.target;
     if (target->screen) {
-        x -= gfx.offset_x;
-        y -= gfx.offset_y;
+        x += gfx.offset_x;
+        y += gfx.offset_y;
     }
     if (gfx.clip_w >= 0) {
         int64_t cx = gfx.clip_x, cy = gfx.clip_y;
@@ -848,12 +848,26 @@ static int get_stroke_location(lua_State *lua)
     return 1;
 }
 
-static int set_clip_rect(lua_State *lua)
+/* setClipRect takes world coordinates: the rect moves with the draw
+ * offset as it is now. setScreenClipRect takes the screen's. */
+static int set_screen_clip_rect(lua_State *lua)
 {
+    rect_expand(lua, 1);
     gfx.clip_x = check_coord(lua, 1);
     gfx.clip_y = check_coord(lua, 2);
     gfx.clip_w = check_coord(lua, 3);
     gfx.clip_h = check_coord(lua, 4);
+    return 0;
+}
+
+static int set_clip_rect(lua_State *lua)
+{
+    rect_expand(lua, 1);
+    set_screen_clip_rect(lua);
+    if (gfx.target.screen) {
+        gfx.clip_x += gfx.offset_x;
+        gfx.clip_y += gfx.offset_y;
+    }
     return 0;
 }
 
@@ -868,6 +882,22 @@ static int get_clip_rect(lua_State *lua)
 {
     if (gfx.clip_w < 0) {
         /* No clip rect set: the SDK reports the full display. */
+        lua_pushinteger(lua, 0);
+        lua_pushinteger(lua, 0);
+        lua_pushinteger(lua, logical_w);
+        lua_pushinteger(lua, logical_h);
+        return 4;
+    }
+    lua_pushinteger(lua, gfx.clip_x - (gfx.target.screen ? gfx.offset_x : 0));
+    lua_pushinteger(lua, gfx.clip_y - (gfx.target.screen ? gfx.offset_y : 0));
+    lua_pushinteger(lua, gfx.clip_w);
+    lua_pushinteger(lua, gfx.clip_h);
+    return 4;
+}
+
+static int get_screen_clip_rect(lua_State *lua)
+{
+    if (gfx.clip_w < 0) {
         lua_pushinteger(lua, 0);
         lua_pushinteger(lua, 0);
         lua_pushinteger(lua, logical_w);
@@ -973,7 +1003,7 @@ static int push_context(lua_State *lua, int full)
         gfx.focus_ref = LUA_NOREF;
     }
     if (full) {
-        gfx.color = 1;
+        gfx.color = 0;
         gfx.draw_mode = 0;
         gfx.offset_x = gfx.offset_y = 0;
         gfx.clip_x = gfx.clip_y = 0;
@@ -1269,6 +1299,7 @@ void card_lua_init(lua_State *lua)
         {"getBackgroundColor", get_background_color},
         {"setClipRect", set_clip_rect}, {"clearClipRect", clear_clip_rect},
         {"getClipRect", get_clip_rect},
+        {"setScreenClipRect", set_screen_clip_rect}, {"getScreenClipRect", get_screen_clip_rect},
         {"setImageDrawMode", set_image_draw_mode},
         {"getImageDrawMode", get_image_draw_mode},
         {"setDrawOffset", set_draw_offset}, {"getDrawOffset", get_draw_offset},

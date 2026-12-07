@@ -10,6 +10,7 @@ Usage: python3 tests/compat.py SDK_PATH path/to/q2-playdate OUT_DIR [wrapper...]
 """
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -73,6 +74,23 @@ def blank_ratio(pbm):
         return black / (len(bits) * 8)
     except Exception:  # noqa: BLE001
         return None
+
+
+def source_context(detail, roots):
+    """The source lines an error names, so the log shows what failed."""
+    lines = []
+    for match in re.finditer(r"([\w./-]+\.lua):(\d+):", detail):
+        path, number = match.group(1).lstrip("./"), int(match.group(2))
+        for root in roots:
+            source = root / path
+            if source.is_file():
+                text = source.read_text(errors="replace").splitlines()
+                for i in range(max(0, number - 3), min(len(text), number + 1)):
+                    lines.append("  %s:%d: %s" % (path, i + 1, text[i].rstrip()))
+                break
+        if len(lines) > 24:
+            break
+    return "\n".join(dict.fromkeys(lines))
 
 
 def run_game(player, wrapper, bundle, out, name, frames):
@@ -161,6 +179,10 @@ def main():
                 rows.append((name, "build failed", log, None))
                 continue
         status, detail, ratio = run_game(player, wrapper, bundle, out, name, frames)
+        if status == "error":
+            context = source_context(detail, [where, sdk])
+            if context:
+                detail += "\n" + context
         if status == "ok" and ratio is not None and (ratio < 0.002 or ratio > 0.998):
             status = "blank"
         rows.append((name, status, detail, ratio))

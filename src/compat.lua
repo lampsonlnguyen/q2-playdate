@@ -299,3 +299,1546 @@ function printTable(...)
   for i = 1, select("#", ...) do parts[#parts + 1] = dump((select(i, ...)), "", {}) end
   print(table.concat(parts, " "))
 end
+
+---------------------------------------------------------------------------
+-- playdate.geometry: vector2D, lineSegment, arc, polygon, affineTransform,
+-- and what point and rect (src/image.c) lack.
+---------------------------------------------------------------------------
+
+local geo = pd.geometry
+local sqrt, sin, cos, atan, rad, deg = math.sqrt, math.sin, math.cos, math.atan, math.rad, math.deg
+local abs, floor, ceil, min, max = math.abs, math.floor, math.ceil, math.min, math.max
+geo.kUnflipped, geo.kFlippedX, geo.kFlippedY, geo.kFlippedXY = 0, 1, 2, 3
+
+function geo.squaredDistanceToPoint(x1, y1, x2, y2)
+  local dx, dy = x2 - x1, y2 - y1
+  return dx * dx + dy * dy
+end
+function geo.distanceToPoint(x1, y1, x2, y2)
+  return sqrt(geo.squaredDistanceToPoint(x1, y1, x2, y2))
+end
+
+local function xyOf(a, b)
+  if type(a) == "number" then return a, b end
+  return a.x, a.y
+end
+
+-- vector2D
+local vector = {}
+vector.__index = vector
+vector.__name = "playdate.geometry.vector2D"
+geo.vector2D = vector
+local function newVector(x, y) return setmetatable({dx = x, dy = y, x = x, y = y}, vector) end
+-- dx/dy and x/y are the same values: keep them in step.
+vector.__index = function(v, k)
+  if k == "x" then return rawget(v, "dx") end
+  if k == "y" then return rawget(v, "dy") end
+  return vector[k]
+end
+vector.__newindex = function(v, k, value)
+  if k == "x" or k == "dx" then rawset(v, "dx", value)
+  elseif k == "y" or k == "dy" then rawset(v, "dy", value)
+  else rawset(v, k, value) end
+end
+newVector = function(x, y) return setmetatable({dx = x or 0, dy = y or 0}, vector) end
+function vector.new(x, y) return newVector(x, y) end
+function vector.newPolar(length, angle)
+  local a = rad(angle)
+  return newVector(length * sin(a), -length * cos(a))
+end
+function vector:copy() return newVector(self.dx, self.dy) end
+function vector:unpack() return self.dx, self.dy end
+function vector:addVector(v) self.dx, self.dy = self.dx + v.dx, self.dy + v.dy end
+function vector:scale(s) self.dx, self.dy = self.dx * s, self.dy * s end
+function vector:scaledBy(s) return newVector(self.dx * s, self.dy * s) end
+function vector:magnitudeSquared() return self.dx * self.dx + self.dy * self.dy end
+function vector:magnitude() return sqrt(self:magnitudeSquared()) end
+function vector:normalize()
+  local m = self:magnitude()
+  if m > 0 then self.dx, self.dy = self.dx / m, self.dy / m end
+end
+function vector:normalized() local v = self:copy(); v:normalize(); return v end
+function vector:dotProduct(v) return self.dx * v.dx + self.dy * v.dy end
+function vector:projectAlong(v)
+  local m2 = v:magnitudeSquared()
+  local s = m2 > 0 and self:dotProduct(v) / m2 or 0
+  self.dx, self.dy = v.dx * s, v.dy * s
+end
+function vector:projectedAlong(v) local c = self:copy(); c:projectAlong(v); return c end
+function vector:angleBetween(v)
+  local a = deg(atan(v.dy, v.dx) - atan(self.dy, self.dx))
+  if a > 180 then a = a - 360 elseif a < -180 then a = a + 360 end
+  return a
+end
+function vector:leftNormal() return newVector(self.dy, -self.dx) end
+function vector:rightNormal() return newVector(-self.dy, self.dx) end
+function vector.__unm(v) return newVector(-v.dx, -v.dy) end
+function vector.__add(a, b) return newVector(a.dx + b.dx, a.dy + b.dy) end
+function vector.__sub(a, b) return newVector(a.dx - b.dx, a.dy - b.dy) end
+function vector.__div(a, s) return newVector(a.dx / s, a.dy / s) end
+function vector.__eq(a, b) return a.dx == b.dx and a.dy == b.dy end
+function vector.__tostring(v) return "(" .. v.dx .. ", " .. v.dy .. ")" end
+vector.__mul = function(a, b)
+  if type(a) == "number" then return newVector(b.dx * a, b.dy * a) end
+  if type(b) == "number" then return newVector(a.dx * b, a.dy * b) end
+  if getmetatable(b) == vector then return a.dx * b.dx + a.dy * b.dy end
+  if getmetatable(b) == geo.affineTransform then return b:transformedVector(a) end
+  error("vector2D: cannot multiply by " .. type(b))
+end
+
+-- lineSegment
+local segment = {}
+segment.__index = segment
+segment.__name = "playdate.geometry.lineSegment"
+geo.lineSegment = segment
+local function newSegment(x1, y1, x2, y2)
+  return setmetatable({x1 = x1, y1 = y1, x2 = x2, y2 = y2}, segment)
+end
+function segment.new(x1, y1, x2, y2) return newSegment(x1, y1, x2, y2) end
+function segment:copy() return newSegment(self.x1, self.y1, self.x2, self.y2) end
+function segment:unpack() return self.x1, self.y1, self.x2, self.y2 end
+function segment:length() return geo.distanceToPoint(self.x1, self.y1, self.x2, self.y2) end
+function segment:offset(dx, dy)
+  self.x1, self.y1, self.x2, self.y2 = self.x1 + dx, self.y1 + dy, self.x2 + dx, self.y2 + dy
+end
+function segment:offsetBy(dx, dy) local s = self:copy(); s:offset(dx, dy); return s end
+function segment:midPoint() return geo.point.new((self.x1 + self.x2) / 2, (self.y1 + self.y2) / 2) end
+function segment:pointOnLine(distance, extend)
+  local length = self:length()
+  if not extend then distance = max(0, min(length, distance)) end
+  if length == 0 then return geo.point.new(self.x1, self.y1) end
+  local t = distance / length
+  return geo.point.new(self.x1 + (self.x2 - self.x1) * t, self.y1 + (self.y2 - self.y1) * t)
+end
+function segment:segmentVector() return newVector(self.x2 - self.x1, self.y2 - self.y1) end
+function segment:closestPointOnLineToPoint(p)
+  local dx, dy = self.x2 - self.x1, self.y2 - self.y1
+  local l2 = dx * dx + dy * dy
+  local t = l2 > 0 and ((p.x - self.x1) * dx + (p.y - self.y1) * dy) / l2 or 0
+  t = max(0, min(1, t))
+  return geo.point.new(self.x1 + dx * t, self.y1 + dy * t)
+end
+local function intersect(x1, y1, x2, y2, x3, y3, x4, y4)
+  local d = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4)
+  if d == 0 then return false end
+  local t = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / d
+  local u = -((x1 - x2) * (y1 - y3) - (y1 - y2) * (x1 - x3)) / d
+  if t < 0 or t > 1 or u < 0 or u > 1 then return false end
+  return true, x1 + t * (x2 - x1), y1 + t * (y2 - y1)
+end
+function segment:intersectsLineSegment(other)
+  local hit, x, y = intersect(self.x1, self.y1, self.x2, self.y2, other.x1, other.y1, other.x2, other.y2)
+  if hit then return true, geo.point.new(x, y) end
+  return false
+end
+function segment.fast_intersection(x1, y1, x2, y2, x3, y3, x4, y4)
+  return intersect(x1, y1, x2, y2, x3, y3, x4, y4)
+end
+function segment:intersectsPolygon(poly)
+  local points = {}
+  local n = poly:count()
+  for i = 1, n - (poly:isClosed() and 0 or 1) do
+    local a, b = poly:getPointAt(i), poly:getPointAt(i % n + 1)
+    local hit, x, y = intersect(self.x1, self.y1, self.x2, self.y2, a.x, a.y, b.x, b.y)
+    if hit then points[#points + 1] = geo.point.new(x, y) end
+  end
+  return #points > 0, points
+end
+function segment:intersectsRect(r)
+  local x, y, w, h = r.x, r.y, r.width, r.height
+  local edges = {{x, y, x + w, y}, {x + w, y, x + w, y + h}, {x + w, y + h, x, y + h}, {x, y + h, x, y}}
+  local points = {}
+  for _, e in ipairs(edges) do
+    local hit, px, py = intersect(self.x1, self.y1, self.x2, self.y2, e[1], e[2], e[3], e[4])
+    if hit then points[#points + 1] = geo.point.new(px, py) end
+  end
+  return #points > 0, points
+end
+function segment.__eq(a, b) return a.x1 == b.x1 and a.y1 == b.y1 and a.x2 == b.x2 and a.y2 == b.y2 end
+function segment.__tostring(s) return string.format("(%g, %g)-(%g, %g)", s.x1, s.y1, s.x2, s.y2) end
+segment.__mul = function(s, t) return t:transformedLineSegment(s) end
+
+-- arc: angles in degrees, 0 up, clockwise.
+local arc = {}
+arc.__index = arc
+arc.__name = "playdate.geometry.arc"
+geo.arc = arc
+function arc.new(x, y, radius, startAngle, endAngle, direction)
+  local clockwise = direction
+  if clockwise == nil then clockwise = endAngle >= startAngle end
+  return setmetatable({x = x, y = y, radius = radius, startAngle = startAngle,
+                       endAngle = endAngle, clockwise = clockwise}, arc)
+end
+function arc:copy()
+  return arc.new(self.x, self.y, self.radius, self.startAngle, self.endAngle, self.clockwise)
+end
+function arc:isClockwise() return self.clockwise end
+function arc:setIsClockwise(flag) self.clockwise = flag end
+function arc:sweep()
+  local s = self.endAngle - self.startAngle
+  if self.clockwise then
+    while s < 0 do s = s + 360 end
+  else
+    while s > 0 do s = s - 360 end
+  end
+  return s
+end
+function arc:length() return abs(rad(self:sweep())) * self.radius end
+function arc:pointOnArc(distance, extend)
+  local length = self:length()
+  if not extend then distance = max(0, min(length, distance)) end
+  local angle = self.startAngle + deg(distance / self.radius) * (self.clockwise and 1 or -1)
+  local a = rad(angle)
+  return geo.point.new(self.x + self.radius * sin(a), self.y - self.radius * cos(a))
+end
+
+-- polygon
+local polygon = {}
+polygon.__index = polygon
+polygon.__name = "playdate.geometry.polygon"
+geo.polygon = polygon
+function polygon.new(...)
+  local args = {...}
+  local p = setmetatable({_x = {}, _y = {}, _closed = false}, polygon)
+  if #args == 1 and type(args[1]) == "number" then
+    for i = 1, args[1] do p._x[i], p._y[i] = 0, 0 end
+    return p
+  end
+  local i = 1
+  while i <= #args do
+    local a = args[i]
+    if type(a) == "number" then
+      p._x[#p._x + 1], p._y[#p._y + 1] = a, args[i + 1]
+      i = i + 2
+    else
+      p._x[#p._x + 1], p._y[#p._y + 1] = a.x, a.y
+      i = i + 1
+    end
+  end
+  local n = #p._x
+  if n > 2 and p._x[1] == p._x[n] and p._y[1] == p._y[n] then
+    p._x[n], p._y[n] = nil, nil
+    p._closed = true
+  end
+  return p
+end
+function polygon:copy()
+  local c = setmetatable({_x = {}, _y = {}, _closed = self._closed}, polygon)
+  for i = 1, #self._x do c._x[i], c._y[i] = self._x[i], self._y[i] end
+  return c
+end
+function polygon:close() self._closed = true end
+function polygon:isClosed() return self._closed end
+function polygon:count() return #self._x end
+function polygon:getPointAt(n) return geo.point.new(self._x[n], self._y[n]) end
+function polygon:setPointAt(n, x, y) self._x[n], self._y[n] = x, y end
+function polygon:translate(dx, dy)
+  for i = 1, #self._x do self._x[i], self._y[i] = self._x[i] + dx, self._y[i] + dy end
+end
+function polygon:getBounds()
+  local n = #self._x
+  if n == 0 then return 0, 0, 0, 0 end
+  local x0, y0, x1, y1 = self._x[1], self._y[1], self._x[1], self._y[1]
+  for i = 2, n do
+    x0, x1 = min(x0, self._x[i]), max(x1, self._x[i])
+    y0, y1 = min(y0, self._y[i]), max(y1, self._y[i])
+  end
+  return x0, y0, x1 - x0, y1 - y0
+end
+function polygon:getBoundsRect() return geo.rect.new(self:getBounds()) end
+function polygon:length()
+  local total, n = 0, #self._x
+  for i = 1, n - 1 do
+    total = total + geo.distanceToPoint(self._x[i], self._y[i], self._x[i + 1], self._y[i + 1])
+  end
+  if self._closed and n > 1 then
+    total = total + geo.distanceToPoint(self._x[n], self._y[n], self._x[1], self._y[1])
+  end
+  return total
+end
+function polygon:pointOnPolygon(distance, extend)
+  local n = #self._x
+  local edges = self._closed and n or n - 1
+  for i = 1, edges do
+    local j = i % n + 1
+    local l = geo.distanceToPoint(self._x[i], self._y[i], self._x[j], self._y[j])
+    if distance <= l or i == edges then
+      local s = newSegment(self._x[i], self._y[i], self._x[j], self._y[j])
+      return s:pointOnLine(distance, extend and i == edges)
+    end
+    distance = distance - l
+  end
+  return geo.point.new(self._x[1] or 0, self._y[1] or 0)
+end
+function polygon:containsPoint(a, b, fillRule)
+  local x, y = a, b
+  if type(a) ~= "number" then x, y, fillRule = a.x, a.y, b end
+  local n, inside, winding = #self._x, false, 0
+  local j = n
+  for i = 1, n do
+    local xi, yi, xj, yj = self._x[i], self._y[i], self._x[j], self._y[j]
+    if (yi > y) ~= (yj > y) then
+      local cross = xi + (y - yi) / (yj - yi) * (xj - xi)
+      if x < cross then
+        inside = not inside
+        winding = winding + (yj > yi and 1 or -1)
+      end
+    end
+    j = i
+  end
+  if fillRule == gfx.kPolygonFillNonZero then return winding ~= 0 end
+  return inside
+end
+function polygon:intersects(other)
+  local n, m = #self._x, #other._x
+  for i = 1, n do
+    local i2 = i % n + 1
+    for k = 1, m do
+      local k2 = k % m + 1
+      if intersect(self._x[i], self._y[i], self._x[i2], self._y[i2],
+                   other._x[k], other._y[k], other._x[k2], other._y[k2]) then
+        return true
+      end
+    end
+  end
+  return (n > 0 and other:containsPoint(self._x[1], self._y[1])) or
+         (m > 0 and self:containsPoint(other._x[1], other._y[1]))
+end
+function polygon.__mul(p, t) return t:transformedPolygon(p) end
+function polygon.__tostring(p) return "polygon(" .. #p._x .. ")" end
+
+-- affineTransform: x' = m11 x + m12 y + tx, y' = m21 x + m22 y + ty
+local transform = {}
+transform.__index = transform
+transform.__name = "playdate.geometry.affineTransform"
+geo.affineTransform = transform
+function transform.new(m11, m12, m21, m22, tx, ty)
+  if m11 == nil then m11, m12, m21, m22, tx, ty = 1, 0, 0, 1, 0, 0 end
+  return setmetatable({m11 = m11, m12 = m12, m21 = m21, m22 = m22, tx = tx, ty = ty}, transform)
+end
+function transform:copy() return transform.new(self.m11, self.m12, self.m21, self.m22, self.tx, self.ty) end
+function transform:reset()
+  self.m11, self.m12, self.m21, self.m22, self.tx, self.ty = 1, 0, 0, 1, 0, 0
+end
+function transform:invert()
+  local det = self.m11 * self.m22 - self.m12 * self.m21
+  if det == 0 then return end
+  local m11, m12, m21, m22 = self.m22 / det, -self.m12 / det, -self.m21 / det, self.m11 / det
+  local tx = -(m11 * self.tx + m12 * self.ty)
+  local ty = -(m21 * self.tx + m22 * self.ty)
+  self.m11, self.m12, self.m21, self.m22, self.tx, self.ty = m11, m12, m21, m22, tx, ty
+end
+-- self followed by t
+function transform:concat(t)
+  local m11 = t.m11 * self.m11 + t.m12 * self.m21
+  local m12 = t.m11 * self.m12 + t.m12 * self.m22
+  local m21 = t.m21 * self.m11 + t.m22 * self.m21
+  local m22 = t.m21 * self.m12 + t.m22 * self.m22
+  local tx = t.m11 * self.tx + t.m12 * self.ty + t.tx
+  local ty = t.m21 * self.tx + t.m22 * self.ty + t.ty
+  self.m11, self.m12, self.m21, self.m22, self.tx, self.ty = m11, m12, m21, m22, tx, ty
+end
+function transform:translate(dx, dy) self.tx, self.ty = self.tx + dx, self.ty + dy end
+function transform:translatedBy(dx, dy) local c = self:copy(); c:translate(dx, dy); return c end
+function transform:scale(sx, sy)
+  sy = sy or sx
+  self:concat(transform.new(sx, 0, 0, sy, 0, 0))
+end
+function transform:scaledBy(sx, sy) local c = self:copy(); c:scale(sx, sy); return c end
+function transform:rotate(angle, a, b)
+  local cx, cy = 0, 0
+  if a ~= nil then cx, cy = xyOf(a, b) end
+  local r = rad(angle)
+  local c, s = cos(r), sin(r)
+  self:translate(-cx, -cy)
+  self:concat(transform.new(c, -s, s, c, 0, 0))
+  self:translate(cx, cy)
+end
+function transform:rotatedBy(angle, a, b) local c = self:copy(); c:rotate(angle, a, b); return c end
+function transform:skew(sx, sy)
+  self:concat(transform.new(1, math.tan(rad(sx)), math.tan(rad(sy)), 1, 0, 0))
+end
+function transform:skewedBy(sx, sy) local c = self:copy(); c:skew(sx, sy); return c end
+function transform:transformXY(x, y)
+  return self.m11 * x + self.m12 * y + self.tx, self.m21 * x + self.m22 * y + self.ty
+end
+function transform:transformPoint(p)
+  local x, y = self:transformXY(p.x, p.y)
+  p.x, p.y = x, y
+end
+function transform:transformedPoint(p) return geo.point.new(self:transformXY(p.x, p.y)) end
+function transform:transformedVector(v)
+  return newVector(self.m11 * v.dx + self.m12 * v.dy, self.m21 * v.dx + self.m22 * v.dy)
+end
+function transform:transformLineSegment(s)
+  s.x1, s.y1 = self:transformXY(s.x1, s.y1)
+  s.x2, s.y2 = self:transformXY(s.x2, s.y2)
+end
+function transform:transformedLineSegment(s) local c = s:copy(); self:transformLineSegment(c); return c end
+function transform:transformAABB(r)
+  local x0, y0, x1, y1 = math.huge, math.huge, -math.huge, -math.huge
+  for _, c in ipairs({{r.x, r.y}, {r.x + r.width, r.y}, {r.x, r.y + r.height},
+                      {r.x + r.width, r.y + r.height}}) do
+    local x, y = self:transformXY(c[1], c[2])
+    x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x), max(y1, y)
+  end
+  r.x, r.y, r.width, r.height = x0, y0, x1 - x0, y1 - y0
+end
+function transform:transformedAABB(r)
+  local c = geo.rect.new(r.x, r.y, r.width, r.height)
+  self:transformAABB(c)
+  return c
+end
+function transform:transformPolygon(p)
+  for i = 1, #p._x do p._x[i], p._y[i] = self:transformXY(p._x[i], p._y[i]) end
+end
+function transform:transformedPolygon(p) local c = p:copy(); self:transformPolygon(c); return c end
+transform.__mul = function(a, b)
+  if getmetatable(a) == transform and getmetatable(b) == transform then
+    local c = a:copy(); c:concat(b); return c
+  end
+  if getmetatable(b) == transform then
+    local mt = getmetatable(a)
+    if mt == vector then return b:transformedVector(a) end
+    if mt == segment then return b:transformedLineSegment(a) end
+    if mt == polygon then return b:transformedPolygon(a) end
+    return b:transformedPoint(a)
+  end
+  error("affineTransform: bad multiplication")
+end
+function transform.__tostring(t)
+  return string.format("[%g %g %g; %g %g %g]", t.m11, t.m12, t.tx, t.m21, t.m22, t.ty)
+end
+
+-- point (C userdata) extras
+do
+  local point = geo.point
+  function point:distanceToPoint(p) return geo.distanceToPoint(self.x, self.y, p.x, p.y) end
+  function point:squaredDistanceToPoint(p) return geo.squaredDistanceToPoint(self.x, self.y, p.x, p.y) end
+  point.__concat = function(a, b) return newSegment(a.x, a.y, b.x, b.y) end
+  local cmul = point.__mul
+  point.__mul = function(a, b)
+    if getmetatable(b) == transform then return b:transformedPoint(a) end
+    return cmul(a, b)
+  end
+  local cadd, csub = point.__add, point.__sub
+  point.__add = function(a, b)
+    if getmetatable(b) == vector then return point.new(a.x + b.dx, a.y + b.dy) end
+    return cadd(a, b)
+  end
+  point.__sub = function(a, b)
+    if getmetatable(b) == vector then return point.new(a.x - b.dx, a.y - b.dy) end
+    if type(b) ~= "number" and type(a) ~= "number" and getmetatable(b) == getmetatable(a) then
+      return newVector(a.x - b.x, a.y - b.y)
+    end
+    return csub(a, b)
+  end
+end
+
+-- rect extras
+do
+  local rect = geo.rect
+  function rect:toPolygon()
+    local x, y, w, h = self.x, self.y, self.width, self.height
+    return polygon.new(x, y, x + w, y, x + w, y + h, x, y + h, x, y)
+  end
+  function rect:flipRelativeToRect(r, flip)
+    if flip == geo.kFlippedX or flip == geo.kFlippedXY then
+      self.x = r.x + r.width - (self.x - r.x) - self.width
+    end
+    if flip == geo.kFlippedY or flip == geo.kFlippedXY then
+      self.y = r.y + r.height - (self.y - r.y) - self.height
+    end
+  end
+  if not rect.getCenter then function rect:getCenter() return self.x + self.width / 2, self.y + self.height / 2 end end
+  rect.kFlippedX, rect.kFlippedY = 1, 2
+end
+
+---------------------------------------------------------------------------
+-- Sprites: defaults for subclassed sprites, drawing in the sprite's own
+-- coordinates, dirty-rect redraw over the background, and the rest of the
+-- sprite API. (The sprite table and collisions are runtime.c and
+-- src/collisions.lua.)
+---------------------------------------------------------------------------
+
+local spritelib = gfx.sprite
+local SCREEN_W, SCREEN_H = 400, 240
+
+-- Instances made by a class that extends sprite (CoreLibs/object) never ran
+-- sprite.new: they read these defaults through the class chain.
+spritelib.x, spritelib.y, spritelib.width, spritelib.height = 0, 0, 0, 0
+spritelib.centerX, spritelib.centerY = 0.5, 0.5
+spritelib.zIndex, spritelib.visible = 0, true
+spritelib.ignoresDrawOffset = false
+spritelib.imageIndex, spritelib.flip, spritelib.drawMode = 1, 0, 0
+
+function spritelib:setTag(tag) self._tag = tag end
+function spritelib:getTag() return self._tag or 0 end
+function spritelib:setImageFlip(flip, flipCollideRect) self.flip = flip or 0 end
+function spritelib:getImageFlip() return self.flip or 0 end
+function spritelib:setAlwaysRedraw(flag) self._always = flag end
+function spritelib:getAlwaysRedraw() return self._always or false end
+function spritelib:setRedrawsOnImageChange(flag) end
+function spritelib:setRedrawOnImageChange(flag) end
+function spritelib:isOpaque() return self._opaque or false end
+function spritelib:setOpaque(flag) self._opaque = flag end
+function spritelib:setStencilPattern() end
+function spritelib:setStencilImage() end
+function spritelib:clearStencil() end
+function spritelib:setClipRect(x, y, w, h)
+  if type(x) ~= "number" then x, y, w, h = x.x, x.y, x.width, x.height end
+  self._clip = {x, y, w, h}
+end
+function spritelib:clearClipRect() self._clip = nil end
+function spritelib.setClipRectsInRange() end
+function spritelib.clearClipRectsInRange() end
+function spritelib.setAlwaysRedraw() end
+function spritelib.getAlwaysRedraw() return false end
+function spritelib:getCenterPoint() return geo.point.new(self.centerX, self.centerY) end
+function spritelib:getCollideBounds() return geo.rect.new(self:getCollideRect()) end
+function spritelib:getCollideRectRelative() return self:getCollideRect() end
+function spritelib:collisionResponse(other) return spritelib.kCollisionTypeFreeze end
+
+-- Groups as bit masks (setGroups takes group numbers 1-32).
+local function maskOf(list)
+  if list == nil then return 0 end
+  local mask = 0
+  for _, g in ipairs(list) do mask = mask | (1 << (g - 1)) end
+  return mask
+end
+local function listOf(mask)
+  local list = {}
+  for g = 1, 32 do if mask & (1 << (g - 1)) ~= 0 then list[#list + 1] = g end end
+  return list
+end
+function spritelib:setGroupMask(mask) self.groups = mask ~= 0 and listOf(mask) or nil end
+function spritelib:getGroupMask() return maskOf(self.groups) end
+function spritelib:resetGroupMask() self.groups = nil end
+function spritelib:setCollidesWithGroupsMask(mask)
+  self.collidesWith = mask ~= 0 and mask ~= 0xFFFFFFFF and listOf(mask) or nil
+end
+function spritelib:getCollidesWithGroupsMask()
+  return self.collidesWith and maskOf(self.collidesWith) or 0xFFFFFFFF
+end
+function spritelib:resetCollidesWithGroupsMask() self.collidesWith = nil end
+
+-- Rotation and scale (setScale also exists in the SDK).
+function spritelib:setRotation(angle, scale, yscale)
+  self._rotation = angle or 0
+  if scale then self._scale, self._yscale = scale, yscale or scale end
+  self:_resize()
+end
+function spritelib:getRotation() return self._rotation or 0 end
+function spritelib:setScale(scale, yscale)
+  self._scale, self._yscale = scale, yscale or scale
+  self:_resize()
+end
+function spritelib:getScale() return self._scale or 1, self._yscale or self._scale or 1 end
+function spritelib:_resize()
+  local image = self.image
+  if image == nil and self.imagetable ~= nil then image = self.imagetable:getImage(self.imageIndex or 1) end
+  if image == nil then return end
+  local w, h = image:getSize()
+  local sx, sy = self._scale or 1, self._yscale or self._scale or 1
+  w, h = w * sx, h * sy
+  local a = self._rotation or 0
+  if a ~= 0 then
+    local r = rad(a)
+    local c, s = abs(cos(r)), abs(sin(r))
+    w, h = w * c + h * s, w * s + h * c
+  end
+  self.width, self.height = ceil(w), ceil(h)
+end
+
+-- Queries.
+function spritelib.spriteCount() return #spritelib.getAllSprites() end
+function spritelib.removeSprites(list) for _, s in ipairs(list) do s:remove() end end
+function spritelib.querySpritesAtPoint(x, y)
+  if type(x) ~= "number" then x, y = x.x, x.y end
+  return spritelib.querySpritesInRect(x, y, 1, 1)
+end
+function spritelib.querySpriteInfoAlongLine(x1, y1, x2, y2)
+  if type(x1) ~= "number" then x1, y1, x2, y2 = x1.x1, x1.y1, x1.x2, x1.y2 end
+  local info = {}
+  local line = newSegment(x1, y1, x2, y2)
+  local length = line:length()
+  for _, s in ipairs(spritelib.querySpritesAlongLine(x1, y1, x2, y2)) do
+    local hit, points = line:intersectsRect(geo.rect.new(s:getCollideRect()):offsetBy(s:getBounds()))
+    local entry, exit = points and points[1], points and points[#points]
+    local ti1 = entry and geo.distanceToPoint(x1, y1, entry.x, entry.y) / max(length, 1e-9) or 0
+    local ti2 = exit and geo.distanceToPoint(x1, y1, exit.x, exit.y) / max(length, 1e-9) or 1
+    if ti1 > ti2 then ti1, ti2 = ti2, ti1; entry, exit = exit, entry end
+    info[#info + 1] = {sprite = s, entryPoint = entry, exitPoint = exit, ti1 = ti1, ti2 = ti2}
+  end
+  table.sort(info, function(a, b) return a.ti1 < b.ti1 end)
+  return info, #info
+end
+function spritelib:alphaCollision(other)
+  local ax, ay, aw, ah = self:getBounds()
+  local bx, by, bw, bh = other:getBounds()
+  if not (ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah) then return false end
+  local ia, ib = self:getImage(), other:getImage()
+  if ia == nil or ib == nil then return true end
+  return gfx.checkAlphaCollision(ia, ax, ay, self.flip or 0, ib, bx, by, other.flip or 0)
+end
+
+-- Collision-only sprites, as CoreLibs makes them.
+function spritelib.addEmptyCollisionSprite(x, y, w, h)
+  if type(x) ~= "number" then x, y, w, h = x.x, x.y, x.width, x.height end
+  local s = spritelib.new()
+  s:setUpdatesEnabled(false)
+  s:setVisible(false)
+  s:setCenter(0, 0)
+  s:setBounds(x, y, w, h)
+  s:setCollideRect(0, 0, w, h)
+  s:add()
+  return s
+end
+function spritelib.addWallSprites(tilemap, emptyIDs, xOffset, yOffset)
+  local added = {}
+  for _, r in ipairs(tilemap:getCollisionRects(emptyIDs)) do
+    added[#added + 1] = spritelib.addEmptyCollisionSprite(r.x + (xOffset or 0), r.y + (yOffset or 0),
+                                                         r.width, r.height)
+  end
+  return added
+end
+
+function spritelib.spriteWithText(text, maxWidth, maxHeight, backgroundColor, leadingAdjustment,
+                                  truncationString, alignment, font)
+  local image = gfx.imageWithText(text, maxWidth, maxHeight, backgroundColor, leadingAdjustment,
+                                  truncationString, alignment, font)
+  if image == nil then return nil end
+  return spritelib.new(image)
+end
+
+-- The background behind sprites.
+local backgroundCallback
+function spritelib.setBackgroundDrawingCallback(callback)
+  backgroundCallback = callback
+  spritelib._fullRedraw = true
+  return nil
+end
+
+-- Dirty rects, in screen coordinates.
+local dirty = {}
+local fullRedraw = true
+local function addDirty(x, y, w, h)
+  if w <= 0 or h <= 0 then return end
+  x, y = floor(x), floor(y)
+  w, h = ceil(w) + 1, ceil(h) + 1
+  dirty[#dirty + 1] = {x, y, w, h}
+end
+function spritelib.addDirtyRect(a, b, c, d, e)
+  -- The module form takes a screen rect; called as a method (XTRIS does),
+  -- the sprite comes first.
+  if type(a) == "table" then a, b, c, d = b, c, d, e end
+  if type(a) ~= "number" then return end
+  addDirty(a, b, c, d)
+end
+function spritelib.redrawBackground() fullRedraw = true end
+function spritelib:markDirty() self._forceDirty = true end
+
+-- The screen rect a sprite covers now.
+local function screenRect(s, ox, oy)
+  local x, y, w, h = s:getBounds()
+  if not s.ignoresDrawOffset then x, y = x + ox, y + oy end
+  return x, y, w, h
+end
+
+-- What was drawn last time, per sprite.
+local drawn = setmetatable({}, {__mode = "k"})
+
+local function intersectRect(ax, ay, aw, ah, bx, by, bw, bh)
+  local x0, y0 = max(ax, bx), max(ay, by)
+  local x1, y1 = min(ax + aw, bx + bw), min(ay + ah, by + bh)
+  if x1 <= x0 or y1 <= y0 then return nil end
+  return x0, y0, x1 - x0, y1 - y0
+end
+
+-- The default draw: the sprite's image (or imagetable frame, or tilemap)
+-- at the sprite's origin, in its own coordinates.
+function spritelib:draw(x, y, w, h)
+  local image = self.image
+  if image == nil and self.imagetable ~= nil then
+    image = self.imagetable:getImage(self.imageIndex or 1)
+  end
+  if image ~= nil then
+    local mode = gfx.getImageDrawMode()
+    if self.drawMode ~= nil and self.drawMode ~= 0 then gfx.setImageDrawMode(self.drawMode) end
+    local angle, sx, sy = self._rotation or 0, self._scale or 1, self._yscale or self._scale or 1
+    if angle ~= 0 then
+      image:drawRotated(self.width / 2, self.height / 2, angle, sx, sy)
+    elseif sx ~= 1 or sy ~= 1 then
+      image:drawScaled(0, 0, sx, sy)
+    else
+      image:draw(0, 0, self.flip or 0)
+    end
+    if self.drawMode ~= nil and self.drawMode ~= 0 then gfx.setImageDrawMode(mode) end
+  elseif self.tilemap ~= nil then
+    self.tilemap:draw(0, 0)
+  end
+end
+
+local updating = false
+function spritelib.update()
+  if updating then return end
+  updating = true
+  local all = spritelib.getAllSprites()
+  table.sort(all, function(a, b)
+    local za, zb = a.zIndex or 0, b.zIndex or 0
+    if za ~= zb then return za < zb end
+    return (a._seq or 0) < (b._seq or 0)
+  end)
+  for i = 1, #all do
+    local s = all[i]
+    if not s._noUpdates and s.update then s:update() end
+  end
+  -- Sprites removed during update are gone from the list: refetch.
+  local present = {}
+  for _, s in ipairs(spritelib.getAllSprites()) do present[s] = true end
+
+  local ox, oy = gfx.getDrawOffset()
+  -- Which areas changed: each sprite's old and new place when anything
+  -- about it changed, and sprites that came or went.
+  local now = {}
+  for i = 1, #all do
+    local s = all[i]
+    if present[s] then
+      local visible = s.visible ~= false
+      local x, y, w, h = screenRect(s, ox, oy)
+      local image = s.image or (s.imagetable and s.imagetable:getImage(s.imageIndex or 1)) or s.tilemap
+      local before = drawn[s]
+      local state = {x, y, w, h, visible, image, s.flip, s.drawMode, s._rotation, s._scale, s.zIndex}
+      local changed = before == nil or s._forceDirty or s._always
+      if not changed then
+        for k = 1, #state do if before[k] ~= state[k] then changed = true break end end
+      end
+      if changed then
+        if before and before[5] then addDirty(before[1], before[2], before[3], before[4]) end
+        if visible then addDirty(x, y, w, h) end
+      end
+      s._forceDirty = nil
+      now[s] = state
+    end
+  end
+  for s, before in pairs(drawn) do
+    if not now[s] and before[5] then addDirty(before[1], before[2], before[3], before[4]) end
+  end
+  drawn = setmetatable(now, {__mode = "k"})
+
+  if spritelib._fullRedraw then fullRedraw = true; spritelib._fullRedraw = nil end
+  local area = 0
+  for _, r in ipairs(dirty) do area = area + r[3] * r[4] end
+  if fullRedraw or area > SCREEN_W * SCREEN_H * 0.6 then
+    dirty = {{0, 0, SCREEN_W, SCREEN_H}}
+  end
+  fullRedraw = false
+
+  local cx, cy, cw, ch = gfx.getScreenClipRect()
+  local background = gfx.getBackgroundColor()
+  for _, r in ipairs(dirty) do
+    local rx, ry, rw, rh = intersectRect(r[1], r[2], r[3], r[4], 0, 0, SCREEN_W, SCREEN_H)
+    if rx then
+      gfx.setDrawOffset(0, 0)
+      gfx.setScreenClipRect(rx, ry, rw, rh)
+      if backgroundCallback then
+        gfx.pushContext()
+        backgroundCallback(rx, ry, rw, rh)
+        gfx.popContext()
+        gfx.setDrawOffset(0, 0)
+        gfx.setScreenClipRect(rx, ry, rw, rh)
+      elseif background ~= gfx.kColorClear then
+        local color = gfx.getColor and gfx.getColor() or gfx.kColorBlack
+        gfx.setColor(background)
+        gfx.fillRect(rx, ry, rw, rh)
+        gfx.setColor(color)
+      end
+      for i = 1, #all do
+        local s = all[i]
+        local state = now[s]
+        if state and state[5] and s.draw then
+          local ix, iy, iw, ih = intersectRect(state[1], state[2], state[3], state[4], rx, ry, rw, rh)
+          if ix then
+            local sx, sy = floor(state[1]), floor(state[2])
+            gfx.pushContext()
+            gfx.setDrawOffset(sx, sy)
+            local kx, ky, kw, kh = ix, iy, iw, ih
+            if s._clip then
+              kx, ky, kw, kh = intersectRect(kx, ky, kw, kh, s._clip[1] + sx, s._clip[2] + sy,
+                                             s._clip[3], s._clip[4])
+            end
+            if kx then
+              gfx.setScreenClipRect(kx, ky, kw, kh)
+              s:draw(ix - sx, iy - sy, iw, ih)
+            end
+            gfx.popContext()
+          end
+        end
+      end
+    end
+  end
+  dirty = {}
+  gfx.setDrawOffset(ox, oy)
+  if cw and cw >= 0 and not (cx == 0 and cy == 0 and cw == SCREEN_W and ch == SCREEN_H) then
+    gfx.setScreenClipRect(cx, cy, cw, ch)
+  else
+    gfx.clearClipRect()
+  end
+  updating = false
+end
+
+local removeAll = spritelib.removeAll
+function spritelib.removeAll()
+  removeAll()
+  backgroundCallback = nil
+  fullRedraw = true
+end
+
+---------------------------------------------------------------------------
+-- Sound: every class the SDK has, so games load and run. Samples, sample
+-- players and file players play (lua_sound.c); a synth plays its notes as a
+-- square wave (runtime.c); the rest are accepted and silent.
+---------------------------------------------------------------------------
+
+local sound = pd.sound
+local function noop() end
+local function zero() return 0 end
+local function one() return 1 end
+local function no() return false end
+
+-- An object whose unknown methods do nothing, with the given ones on top.
+local function silentClass(methods)
+  local class = methods or {}
+  class.__index = function(_, key)
+    local v = rawget(class, key)
+    if v ~= nil then return v end
+    if type(key) == "string" and key:sub(1, 1) == "_" then return nil end
+    return noop
+  end
+  return class
+end
+
+local waveforms = {"kWaveSquare", "kWaveTriangle", "kWaveSine", "kWaveNoise", "kWaveSawtooth",
+                   "kWavePOPhase", "kWavePODigital", "kWavePOVosim"}
+for i, name in ipairs(waveforms) do sound[name] = i - 1 end
+sound.kFilterLowPass, sound.kFilterHighPass, sound.kFilterBandPass = 0, 1, 2
+sound.kFilterNotch, sound.kFilterPEQ, sound.kFilterLowShelf, sound.kFilterHighShelf = 3, 4, 5, 6
+sound.kFormat8bitMono, sound.kFormat8bitStereo = 0, 1
+sound.kFormat16bitMono, sound.kFormat16bitStereo = 2, 3
+sound.kLFOSquare, sound.kLFOTriangle, sound.kLFOSine = 0, 1, 2
+sound.kLFOSampleAndHold, sound.kLFOSawtoothUp, sound.kLFOSawtoothDown = 3, 4, 5
+
+local noteNames = {C = 0, D = 2, E = 4, F = 5, G = 7, A = 9, B = 11}
+local function frequencyOf(note)
+  if type(note) == "string" then
+    local letter, accidental, octave = note:match("^([A-Ga-g])([#b]?)(%-?%d+)$")
+    if not letter then return 440 end
+    local n = noteNames[letter:upper()] + (accidental == "#" and 1 or accidental == "b" and -1 or 0)
+    note = (tonumber(octave) + 1) * 12 + n
+  end
+  if note < 128 then return 440 * 2 ^ ((note - 69) / 12) end
+  return note
+end
+
+-- Synths: a table per synth; notes go to the runtime's square-wave voice.
+local squareSynth = sound.synth and sound.synth.new and sound.synth.new()
+local synthClass = silentClass({})
+function synthClass:playNote(pitch, volume, length, when)
+  local f = frequencyOf(pitch)
+  if squareSynth and f >= 1 and f <= 10000 then
+    local v = math.max(0, math.min(1, (volume or 1) * (self._volume or 1)))
+    squareSynth:playNote(f, v, math.max(0.01, math.min(10, length or 0.25)))
+  end
+  self._playing = true
+  return true
+end
+function synthClass:playMIDINote(note, volume, length, when)
+  return self:playNote(note, volume, length, when)
+end
+function synthClass:noteOn(pitch, volume) return self:playNote(pitch, volume, 0.5) end
+function synthClass:noteOff() self._playing = false end
+function synthClass:stop() self._playing = false end
+function synthClass:isPlaying() return self._playing or false end
+function synthClass:setVolume(left, right) self._volume = left end
+function synthClass:getVolume() return self._volume or 1 end
+function synthClass:copy() return setmetatable(table.shallowcopy(self), synthClass) end
+function synthClass:setWaveform(w) self._waveform = w end
+function synthClass:getWaveform() return self._waveform or 0 end
+sound.synth = sound.synth or {}
+function sound.synth.new(waveform, sample)
+  return setmetatable({_waveform = type(waveform) == "number" and waveform or 0}, synthClass)
+end
+
+-- Silent signal sources and effects.
+local silentNames = {"instrument", "sequence", "track", "lfo", "envelope", "controlsignal",
+                     "bitcrusher", "ringmod", "onepolefilter", "twopolefilter", "overdrive",
+                     "delayline", "micinput", "signal"}
+for _, name in ipairs(silentNames) do
+  local class = silentClass({})
+  class.getVolume, class.getLength, class.getTempo = one, zero, function() return 120 end
+  class.getCurrentStep, class.getTrackCount, class.getNotesActive = zero, zero, zero
+  class.getPolyphony, class.getValue, class.getLevel = one, zero, zero
+  class.isPlaying, class.isMuted = no, no
+  class.getNotes = function() return {} end
+  class.getTrackAtIndex = function(self, i)
+    self._tracks = self._tracks or {}
+    self._tracks[i] = self._tracks[i] or sound.track.new()
+    return self._tracks[i]
+  end
+  class.getInstrument = function(self) return self._instrument or sound.instrument.new() end
+  class.setInstrument = function(self, i) self._instrument = i end
+  class.addVoice = function(self, v) return v end
+  class.addTap = function(self) return sound.delayline.new() end
+  class.copy = function(self) return setmetatable(table.shallowcopy(self), class) end
+  class.play = function(self, ...) self._playing = true; return true end
+  class.playNote = function() return true end
+  class.playMIDINote = function() return true end
+  class.noteOn = function() return true end
+  sound[name] = {new = function(...) return setmetatable({}, class) end}
+end
+sound.micinput = setmetatable({}, {__index = function() return noop end})
+sound.micinput.getLevel = zero
+sound.micinput.getSource = function() return "headset" end
+
+-- The sound clock (seconds since sound started).
+local soundStart = native.clock()
+function sound.getCurrentTime() return (native.clock() - soundStart) / 1000 end
+function sound.resetTime() soundStart = native.clock() end
+function sound.playingSources() return {} end
+function sound.getHeadphoneState() return true, false end
+function sound.setOutputsActive() end
+function sound.addEffect() end
+function sound.removeEffect() end
+function sound.getDefaultChannel()
+  sound._default = sound._default or sound.channel.new()
+  return sound._default
+end
+
+-- Unknown methods on the C players are quiet rather than fatal.
+do
+  local registry = debug.getregistry()
+  for _, name in ipairs({"q2.sound.sample", "q2.sound.sampleplayer", "q2.sound.fileplayer"}) do
+    local mt = registry[name]
+    if type(mt) == "table" and type(mt.__index) == "table" then
+      local methods = mt.__index
+      methods.setVolume = methods.setVolume or noop
+      methods.getVolume = methods.getVolume or one
+      methods.setRateModulator = methods.setRateModulator or noop
+      mt.__index = function(_, key)
+        local v = methods[key]
+        if v ~= nil then return v end
+        return noop
+      end
+    end
+  end
+end
+
+---------------------------------------------------------------------------
+-- Graphics helpers on top of the C primitives.
+---------------------------------------------------------------------------
+
+gfx.kPolygonFillNonZero, gfx.kPolygonFillEvenOdd = 0, 1
+local fillRule = gfx.kPolygonFillNonZero
+function gfx.setPolygonFillRule(rule) fillRule = rule end
+
+-- Drawing colour, for getColor.
+do
+  local setColor, color = gfx.setColor, gfx.kColorBlack
+  function gfx.setColor(c)
+    color = c
+    return setColor(c)
+  end
+  function gfx.getColor() return color end
+  local setPattern, setDither = gfx.setPattern, gfx.setDitherPattern
+  function gfx.setPattern(...) color = gfx.kColorBlack; return setPattern(...) end
+  function gfx.setDitherPattern(...) return setDither(...) end
+end
+
+-- Draw modes may be named (SDK 2.x).
+do
+  local modes = {copy = 0, whiteTransparent = 1, blackTransparent = 2, fillWhite = 3,
+                 fillBlack = 4, XOR = 5, NXOR = 6, inverted = 7,
+                 ["white transparent"] = 1, ["black transparent"] = 2, xor = 5, nxor = 6}
+  local setMode = gfx.setImageDrawMode
+  function gfx.setImageDrawMode(mode)
+    if type(mode) == "string" then mode = modes[mode] or modes[mode:lower()] or 0 end
+    return setMode(mode)
+  end
+  local spriteSetMode = spritelib.setImageDrawMode
+  function spritelib:setImageDrawMode(mode)
+    if type(mode) == "string" then mode = modes[mode] or modes[mode:lower()] or 0 end
+    return spriteSetMode(self, mode)
+  end
+end
+
+function gfx.drawPixel(x, y)
+  if type(x) ~= "number" then x, y = x.x, x.y end
+  gfx.fillRect(x, y, 1, 1)
+end
+
+do
+  local drawLine = gfx.drawLine
+  function gfx.drawLine(a, b, c, d, e)
+    if type(a) == "table" then return drawLine(a.x1, a.y1, a.x2, a.y2, b) end
+    return drawLine(a, b, c, d, e)
+  end
+end
+
+-- Points of a polygon given as a polygon, points, or numbers.
+local function polygonPoints(...)
+  local first = ...
+  if type(first) == "table" and getmetatable(first) == polygon then
+    local xs, ys = {}, {}
+    for i = 1, #first._x do xs[i], ys[i] = first._x[i], first._y[i] end
+    return xs, ys, first._closed
+  end
+  local args, xs, ys = {...}, {}, {}
+  local i = 1
+  while i <= #args do
+    if type(args[i]) == "number" then
+      xs[#xs + 1], ys[#ys + 1] = args[i], args[i + 1]
+      i = i + 2
+    else
+      xs[#xs + 1], ys[#ys + 1] = args[i].x, args[i].y
+      i = i + 1
+    end
+  end
+  return xs, ys, true
+end
+
+function gfx.drawPolygon(...)
+  local xs, ys, closed = polygonPoints(...)
+  local n = #xs
+  for i = 1, n - 1 do gfx.drawLine(xs[i], ys[i], xs[i + 1], ys[i + 1]) end
+  if closed and n > 2 then gfx.drawLine(xs[n], ys[n], xs[1], ys[1]) end
+end
+
+-- Scanline fill: spans between edge crossings at each pixel row's centre.
+local function fillPoints(xs, ys, rule)
+  local n = #xs
+  if n < 3 then return end
+  local top, bottom = math.huge, -math.huge
+  for i = 1, n do top, bottom = min(top, ys[i]), max(bottom, ys[i]) end
+  for y = floor(top), ceil(bottom) - 1 do
+    local cy = y + 0.5
+    local crossings = {}
+    for i = 1, n do
+      local j = i % n + 1
+      local y1, y2 = ys[i], ys[j]
+      if (y1 <= cy and y2 > cy) or (y2 <= cy and y1 > cy) then
+        local x = xs[i] + (cy - y1) / (y2 - y1) * (xs[j] - xs[i])
+        crossings[#crossings + 1] = {x, y2 > y1 and 1 or -1}
+      end
+    end
+    table.sort(crossings, function(a, b) return a[1] < b[1] end)
+    local winding = 0
+    for k = 1, #crossings - 1 do
+      winding = winding + crossings[k][2]
+      local inside
+      if rule == gfx.kPolygonFillEvenOdd then inside = k % 2 == 1 else inside = winding ~= 0 end
+      if inside then
+        local x0, x1 = floor(crossings[k][1] + 0.5), floor(crossings[k + 1][1] + 0.5)
+        if x1 > x0 then gfx.fillRect(x0, y, x1 - x0, 1) end
+      end
+    end
+  end
+end
+
+function gfx.fillPolygon(...)
+  local xs, ys = polygonPoints(...)
+  fillPoints(xs, ys, fillRule)
+end
+
+function gfx.drawTriangle(x1, y1, x2, y2, x3, y3)
+  gfx.drawPolygon(x1, y1, x2, y2, x3, y3)
+end
+function gfx.fillTriangle(x1, y1, x2, y2, x3, y3)
+  fillPoints({x1, x2, x3}, {y1, y2, y3}, gfx.kPolygonFillNonZero)
+end
+
+-- Arcs: angles in degrees, 0 at the top, clockwise.
+function gfx.drawArc(x, y, radius, startAngle, endAngle)
+  if type(x) ~= "number" then
+    local a = x
+    x, y, radius, startAngle, endAngle = a.x, a.y, a.radius, a.startAngle, a.endAngle
+  end
+  local sweep = endAngle - startAngle
+  while sweep <= 0 do sweep = sweep + 360 end
+  if sweep > 360 then sweep = 360 end
+  local steps = max(6, ceil(sweep * radius / 90))
+  local px, py
+  for i = 0, steps do
+    local a = rad(startAngle + sweep * i / steps)
+    local qx, qy = x + radius * sin(a), y - radius * cos(a)
+    if px then gfx.drawLine(px, py, qx, qy) end
+    px, py = qx, qy
+  end
+end
+
+function gfx.drawSineWave(startX, startY, endX, endY, startAmplitude, endAmplitude, period, phaseShift)
+  local dx, dy = endX - startX, endY - startY
+  local length = sqrt(dx * dx + dy * dy)
+  if length == 0 then return end
+  local nx, ny = -dy / length, dx / length
+  local px, py
+  for d = 0, length, 2 do
+    local t = d / length
+    local amp = startAmplitude + (endAmplitude - startAmplitude) * t
+    local o = amp * sin(((d + (phaseShift or 0)) / (period or 20)) * 2 * math.pi)
+    local qx, qy = startX + dx * t + nx * o, startY + dy * t + ny * o
+    if px then gfx.drawLine(px, py, qx, qy) end
+    px, py = qx, qy
+  end
+end
+
+-- Perlin noise (Ken Perlin's improved noise), values 0..1 as the SDK gives.
+do
+  local p = {}
+  local perm = {151,160,137,91,90,15,131,13,201,95,96,53,194,233,7,225,140,36,103,30,69,142,
+    8,99,37,240,21,10,23,190,6,148,247,120,234,75,0,26,197,62,94,252,219,203,117,35,11,32,57,
+    177,33,88,237,149,56,87,174,20,125,136,171,168,68,175,74,165,71,134,139,48,27,166,77,146,
+    158,231,83,111,229,122,60,211,133,230,220,105,92,41,55,46,245,40,244,102,143,54,65,25,63,
+    161,1,216,80,73,209,76,132,187,208,89,18,169,200,196,135,130,116,188,159,86,164,100,109,
+    198,173,186,3,64,52,217,226,250,124,123,5,202,38,147,118,126,255,82,85,212,207,206,59,227,
+    47,16,58,17,182,189,28,42,223,183,170,213,119,248,152,2,44,154,163,70,221,153,101,155,167,
+    43,172,9,129,22,39,253,19,98,108,110,79,113,224,232,178,185,112,104,218,246,97,228,251,34,
+    242,193,238,210,144,12,191,179,162,241,81,51,145,235,249,14,239,107,49,192,214,31,181,199,
+    106,157,184,84,204,176,115,121,50,45,127,4,150,254,138,236,205,93,222,114,67,29,24,72,243,
+    141,128,195,78,66,215,61,156,180}
+  for i = 0, 511 do p[i] = perm[(i % 256) + 1] end
+  local function fade(t) return t * t * t * (t * (t * 6 - 15) + 10) end
+  local function lerp(t, a, b) return a + t * (b - a) end
+  local function grad(hash, x, y, z)
+    local h = hash & 15
+    local u = h < 8 and x or y
+    local v = h < 4 and y or ((h == 12 or h == 14) and x or z)
+    return ((h & 1) == 0 and u or -u) + ((h & 2) == 0 and v or -v)
+  end
+  local function noise(x, y, z, rep)
+    local function wrap(v) if rep and rep > 0 then return v % rep end return v end
+    local xi, yi, zi = floor(x), floor(y), floor(z)
+    local xf, yf, zf = x - xi, y - yi, z - zi
+    local X0, Y0, Z0 = wrap(xi) & 255, wrap(yi) & 255, wrap(zi) & 255
+    local X1, Y1, Z1 = wrap(xi + 1) & 255, wrap(yi + 1) & 255, wrap(zi + 1) & 255
+    local u, v, w = fade(xf), fade(yf), fade(zf)
+    local aa, ab = p[p[X0] + Y0], p[p[X0] + Y1]
+    local ba, bb = p[p[X1] + Y0], p[p[X1] + Y1]
+    local r = lerp(w,
+      lerp(v, lerp(u, grad(p[aa + Z0], xf, yf, zf), grad(p[ba + Z0], xf - 1, yf, zf)),
+              lerp(u, grad(p[ab + Z0], xf, yf - 1, zf), grad(p[bb + Z0], xf - 1, yf - 1, zf))),
+      lerp(v, lerp(u, grad(p[aa + Z1], xf, yf, zf - 1), grad(p[ba + Z1], xf - 1, yf, zf - 1)),
+              lerp(u, grad(p[ab + Z1], xf, yf - 1, zf - 1), grad(p[bb + Z1], xf - 1, yf - 1, zf - 1))))
+    return r
+  end
+  function gfx.perlin(x, y, z, rep, octaves, persistence)
+    octaves = octaves or 1
+    persistence = persistence or 0.5
+    local total, frequency, amplitude, maxValue = 0, 1, 1, 0
+    for _ = 1, octaves do
+      total = total + noise(x * frequency, y * frequency, z * frequency,
+                            rep and rep > 0 and rep * frequency or 0) * amplitude
+      maxValue = maxValue + amplitude
+      amplitude = amplitude * persistence
+      frequency = frequency * 2
+    end
+    return (total / maxValue + 1) / 2
+  end
+  function gfx.perlinArray(count, x, dx, y, dy, z, dz, rep, octaves, persistence)
+    local out = {}
+    for i = 0, count - 1 do
+      out[i + 1] = gfx.perlin(x + dx * i, (y or 0) + (dy or 0) * i, (z or 0) + (dz or 0) * i,
+                              rep, octaves, persistence)
+    end
+    return out
+  end
+end
+
+-- Images.
+do
+  local image = gfx.image
+  image.sample = image.sample or image.getPixel
+  function image:drawCentered(x, y, flip)
+    local w, h = self:getSize()
+    self:draw(x - w / 2, y - h / 2, flip)
+  end
+  function image:drawAnchored(x, y, ax, ay, flip)
+    local w, h = self:getSize()
+    self:draw(x - w * ax, y - h * ay, flip)
+  end
+  function image:drawTiled(x, y, w, h, flip)
+    if type(x) ~= "number" then x, y, w, h, flip = x.x, x.y, x.width, x.height, y end
+    local iw, ih = self:getSize()
+    if iw <= 0 or ih <= 0 then return end
+    gfx.pushContext()
+    local ox, oy = gfx.getDrawOffset()
+    local cx, cy, cw, ch = gfx.getScreenClipRect()
+    local kx, ky, kw, kh = intersectRect(x + ox, y + oy, w, h, cx, cy, cw, ch)
+    if kx then
+      gfx.setScreenClipRect(kx, ky, kw, kh)
+      for ty = y, y + h - 1, ih do
+        for tx = x, x + w - 1, iw do self:draw(tx, ty, flip) end
+      end
+    end
+    gfx.popContext()
+  end
+  function image:vcrPauseFilterImage() return self:copy() end
+  function image:drawWithTransform(xform, x, y)
+    self:transformedImage(xform):drawCentered(x, y)
+  end
+  function image:drawBlurred(x, y, radius, numPasses, ditherType, flip, xPhase, yPhase)
+    self:blurredImage(radius, numPasses, ditherType, false, xPhase, yPhase):draw(x, y, flip)
+  end
+  function gfx.imageSizeAtPath(path)
+    local img = image.new(path)
+    if img then return img:getSize() end
+    return nil
+  end
+end
+
+-- Text.
+gfx.kTextAlignment = gfx.kTextAlignment or {left = 0, right = 1, center = 2}
+kTextAlignment = kTextAlignment or gfx.kTextAlignment
+do
+  local systemFont = gfx.getFont()
+  function gfx.getSystemFont(variant) return systemFont end
+  gfx.font.kVariantNormal, gfx.font.kVariantBold, gfx.font.kVariantItalic = 0, 1, 2
+  function gfx.font.newFamily(paths)
+    local family = {}
+    for variant, path in pairs(paths or {}) do family[variant] = gfx.font.new(path) end
+    return family
+  end
+  function gfx.setFontFamily(family)
+    if family and family[gfx.font.kVariantNormal] then gfx.setFont(family[gfx.font.kVariantNormal]) end
+  end
+  if not gfx.drawTextAligned then
+    function gfx.drawTextAligned(text, x, y, alignment, leading)
+      text = tostring(text)
+      local w = gfx.getTextSize(text)
+      if alignment == gfx.kTextAlignment.right then x = x - w
+      elseif alignment == gfx.kTextAlignment.center then x = x - w / 2 end
+      return gfx.drawText(text, x, y)
+    end
+  end
+  if not gfx.getTextSizeForMaxWidth then
+    function gfx.getTextSizeForMaxWidth(text, maxWidth, leading, font)
+      local width, lines, line = 0, 0, ""
+      local _, lineHeight = gfx.getTextSize("Ag")
+      for word in tostring(text):gmatch("%S+") do
+        local try = line == "" and word or line .. " " .. word
+        if gfx.getTextSize(try) > maxWidth and line ~= "" then
+          width = max(width, gfx.getTextSize(line))
+          lines, line = lines + 1, word
+        else
+          line = try
+        end
+      end
+      if line ~= "" then width, lines = max(width, gfx.getTextSize(line)), lines + 1 end
+      return width, lines * (lineHeight + (leading or 0))
+    end
+  end
+  function gfx.imageWithText(text, maxWidth, maxHeight, backgroundColor, leading, truncator, alignment, font)
+    text = tostring(text)
+    local previous = gfx.getFont()
+    if font then gfx.setFont(font) end
+    local w, h = gfx.getTextSize(text)
+    if maxWidth and w > maxWidth then w, h = gfx.getTextSizeForMaxWidth(text, maxWidth, leading) end
+    if maxHeight and h > maxHeight then h = maxHeight end
+    w, h = max(1, ceil(w)), max(1, ceil(h))
+    local img = gfx.image.new(w, h, backgroundColor or gfx.kColorClear)
+    gfx.pushContext(img)
+    if maxWidth then
+      gfx.drawTextInRect(text, 0, 0, w, h, leading, truncator, alignment)
+    else
+      gfx.drawText(text, 0, 0)
+    end
+    gfx.popContext()
+    if font then gfx.setFont(previous) end
+    return img
+  end
+end
+
+-- Stencils from patterns.
+function gfx.clearStencilImage() return gfx.clearStencil() end
+function gfx.setStencilPattern(pattern, ditherType)
+  if type(pattern) == "number" then
+    -- a level (0..1) and a dither type: let the dither code make the rows
+    local img = gfx.image.new(8, 8, gfx.kColorWhite)
+    gfx.pushContext(img)
+    gfx.setDitherPattern(1 - pattern, ditherType)
+    gfx.fillRect(0, 0, 8, 8)
+    gfx.popContext()
+    return gfx.setStencilImage(img, true)
+  end
+  local rows = pattern
+  local img = gfx.image.new(8, 8, gfx.kColorBlack)
+  gfx.pushContext(img)
+  gfx.setColor(gfx.kColorWhite)
+  for y = 0, 7 do
+    local row = rows[y + 1] or 0
+    for x = 0, 7 do
+      if row & (0x80 >> x) ~= 0 then gfx.fillRect(x, y, 1, 1) end
+    end
+  end
+  gfx.popContext()
+  return gfx.setStencilImage(img, true)
+end
+
+-- Pixel-exact overlap of two images, each drawn at a place with a flip.
+function gfx.checkAlphaCollision(image1, x1, y1, flip1, image2, x2, y2, flip2)
+  local w1, h1 = image1:getSize()
+  local w2, h2 = image2:getSize()
+  local ix, iy, iw, ih = intersectRect(x1, y1, w1, h1, x2, y2, w2, h2)
+  if not ix then return false end
+  local function opaque(img, w, h, flip, x, y)
+    if flip == 1 or flip == 3 then x = w - 1 - x end
+    if flip == 2 or flip == 3 then y = h - 1 - y end
+    return img:sample(x, y) ~= gfx.kColorClear
+  end
+  for y = floor(iy), floor(iy + ih) - 1 do
+    for x = floor(ix), floor(ix + iw) - 1 do
+      if opaque(image1, w1, h1, flip1 or 0, x - floor(x1), y - floor(y1)) and
+         opaque(image2, w2, h2, flip2 or 0, x - floor(x2), y - floor(y2)) then
+        return true
+      end
+    end
+  end
+  return false
+end
+
+-- Tilemaps.
+do
+  local tilemap = gfx.tilemap
+  function tilemap:getTileAtPosition(x, y)
+    local tiles, width = self:getTiles()
+    if not tiles or x < 1 or y < 1 or x > width then return nil end
+    return tiles[(y - 1) * width + x]
+  end
+  function tilemap:setTileAtPosition(x, y, index)
+    local tiles, width = self:getTiles()
+    if not tiles or x < 1 or y < 1 or x > width then return end
+    tiles[(y - 1) * width + x] = index
+    self:setTiles(tiles, width)
+  end
+  function tilemap:setSize(width, height)
+    local tiles = {}
+    for i = 1, width * height do tiles[i] = 0 end
+    self:setTiles(tiles, width)
+  end
+end
+
+-- Menu items: titles readable back.
+do
+  local getSystemMenu = pd.getSystemMenu
+  local menu
+  function pd.getSystemMenu()
+    if menu then return menu end
+    menu = getSystemMenu()
+    local items = {}
+    local function wrap(add)
+      return function(self, title, a, b, c)
+        local item = add(self, title, a, b, c) or {}
+        if type(item) == "table" then
+          local value = (type(a) == "table" and (b or a[1])) or a
+          item.getTitle = item.getTitle or function() return title end
+          item.setTitle = item.setTitle or function(_, t) title = t end
+          item.getValue = item.getValue or function() return value end
+          item.setValue = item.setValue or function(_, v) value = v end
+          item.setCallback = item.setCallback or noop
+        end
+        items[#items + 1] = item
+        return item
+      end
+    end
+    menu.addMenuItem = wrap(menu.addMenuItem)
+    menu.addCheckmarkMenuItem = wrap(menu.addCheckmarkMenuItem)
+    menu.addOptionsMenuItem = wrap(menu.addOptionsMenuItem)
+    menu.getMenuItems = function() return items end
+    local removeAll = menu.removeAllMenuItems
+    menu.removeAllMenuItems = function(...) items = {}; return removeAll(...) end
+    local remove = menu.removeMenuItem
+    menu.removeMenuItem = function(self, item)
+      for i, v in ipairs(items) do if v == item then table.remove(items, i) break end end
+      return remove(self, item)
+    end
+    return menu
+  end
+end
+
+---------------------------------------------------------------------------
+-- playdate.pathfinder: graphs and A*.
+---------------------------------------------------------------------------
+
+do
+  local pathfinder = {}
+  pd.pathfinder = pathfinder
+  local nodeClass, graphClass = {}, {}
+  nodeClass.__index, graphClass.__index = nodeClass, graphClass
+
+  local function newNode(id, x, y)
+    return setmetatable({id = id, x = x or 0, y = y or 0, _links = {}}, nodeClass)
+  end
+  function nodeClass:addConnection(node, weight, addReverse)
+    self._links[#self._links + 1] = {node = node, weight = weight or 1}
+    if addReverse then node._links[#node._links + 1] = {node = self, weight = weight or 1} end
+  end
+  function nodeClass:addConnections(nodes, weights, addReverse)
+    for i, n in ipairs(nodes) do self:addConnection(n, weights and weights[i] or 1, addReverse) end
+  end
+  function nodeClass:addConnectionToNodeWithXY(x, y, weight, addReverse)
+    local n = self._graph and self._graph:nodeWithXY(x, y)
+    if n then self:addConnection(n, weight, addReverse) end
+  end
+  function nodeClass:connectedNodes()
+    local out = {}
+    for _, l in ipairs(self._links) do out[#out + 1] = l.node end
+    return out
+  end
+  function nodeClass:removeConnection(node, removeReverse)
+    for i = #self._links, 1, -1 do if self._links[i].node == node then table.remove(self._links, i) end end
+    if removeReverse then node:removeConnection(self) end
+  end
+  function nodeClass:removeAllConnections(removeIncoming)
+    if removeIncoming and self._graph then
+      for _, n in ipairs(self._graph._nodes) do n:removeConnection(self) end
+    end
+    self._links = {}
+  end
+  function nodeClass:setXY(x, y) self.x, self.y = x, y end
+
+  pathfinder.graph = {}
+  pathfinder.node = nodeClass
+  function pathfinder.graph.new(nodeCount, coordinates)
+    local g = setmetatable({_nodes = {}, _byId = {}}, graphClass)
+    for i = 1, nodeCount or 0 do
+      local c = coordinates and coordinates[i]
+      g:addNewNode(i, c and c[1], c and c[2])
+    end
+    return g
+  end
+  function pathfinder.graph.new2DGrid(width, height, allowDiagonals, includedNodes)
+    local g = setmetatable({_nodes = {}, _byId = {}, _w = width, _h = height}, graphClass)
+    for y = 1, height do
+      for x = 1, width do
+        local id = (y - 1) * width + x
+        if includedNodes == nil or includedNodes[id] == 1 then g:addNewNode(id, x, y) end
+      end
+    end
+    for _, n in ipairs(g._nodes) do
+      for dy = -1, 1 do
+        for dx = -1, 1 do
+          if (dx ~= 0 or dy ~= 0) and (allowDiagonals or dx == 0 or dy == 0) then
+            local other = g:nodeWithXY(n.x + dx, n.y + dy)
+            if other then n:addConnection(other, (dx ~= 0 and dy ~= 0) and 14 or 10) end
+          end
+        end
+      end
+    end
+    return g
+  end
+  function graphClass:addNewNode(id, x, y, connectedNodes, weights, addReverse)
+    local n = newNode(id, x, y)
+    n._graph = self
+    self._nodes[#self._nodes + 1] = n
+    self._byId[id] = n
+    if connectedNodes then n:addConnections(connectedNodes, weights, addReverse) end
+    return n
+  end
+  function graphClass:addNewNodes(count)
+    local out = {}
+    for _ = 1, count do out[#out + 1] = self:addNewNode(#self._nodes + 1) end
+    return out
+  end
+  function graphClass:addNode(node, connectedNodes, weights, addReverse)
+    node._graph = self
+    self._nodes[#self._nodes + 1] = node
+    self._byId[node.id] = node
+    if connectedNodes then node:addConnections(connectedNodes, weights, addReverse) end
+  end
+  function graphClass:addNodes(nodes) for _, n in ipairs(nodes) do self:addNode(n) end end
+  function graphClass:allNodes() return self._nodes end
+  function graphClass:nodeWithID(id) return self._byId[id] end
+  function graphClass:nodeWithXY(x, y)
+    for _, n in ipairs(self._nodes) do if n.x == x and n.y == y then return n end end
+    return nil
+  end
+  function graphClass:removeNode(node)
+    for i, n in ipairs(self._nodes) do if n == node then table.remove(self._nodes, i) break end end
+    self._byId[node.id] = nil
+    for _, n in ipairs(self._nodes) do n:removeConnection(node) end
+  end
+  function graphClass:removeNodeWithXY(x, y)
+    local n = self:nodeWithXY(x, y)
+    if n then self:removeNode(n) end
+  end
+  function graphClass:removeNodeWithID(id)
+    local n = self._byId[id]
+    if n then self:removeNode(n) end
+  end
+  function graphClass:addConnections(connections)
+    for id, list in pairs(connections) do
+      local n = self._byId[id]
+      for i = 1, #list, 2 do
+        local other = self._byId[list[i]]
+        if n and other then n:addConnection(other, list[i + 1]) end
+      end
+    end
+  end
+  function graphClass:addConnectionToNodeWithID(fromID, toID, weight, addReverse)
+    local a, b = self._byId[fromID], self._byId[toID]
+    if a and b then a:addConnection(b, weight, addReverse) end
+  end
+  function graphClass:removeAllConnections()
+    for _, n in ipairs(self._nodes) do n._links = {} end
+  end
+  function graphClass:removeAllConnectionsFromNodeWithID(id, removeIncoming)
+    local n = self._byId[id]
+    if n then n:removeAllConnections(removeIncoming) end
+  end
+  function graphClass:setXYForNodeWithID(id, x, y)
+    local n = self._byId[id]
+    if n then n:setXY(x, y) end
+  end
+
+  local function manhattan(a, b) return (abs(a.x - b.x) + abs(a.y - b.y)) * 10 end
+  function graphClass:findPath(start, goal, heuristic, findPathToGoalAdjacentNodes)
+    heuristic = heuristic or manhattan
+    local open, came, g, f = {start}, {}, {[start] = 0}, {[start] = heuristic(start, goal)}
+    local inOpen = {[start] = true}
+    local goals = {[goal] = true}
+    if findPathToGoalAdjacentNodes then
+      for _, l in ipairs(goal._links) do goals[l.node] = true end
+    end
+    while #open > 0 do
+      local best, bi = nil, nil
+      for i, n in ipairs(open) do
+        if best == nil or f[n] < f[best] then best, bi = n, i end
+      end
+      if goals[best] then
+        local path = {best}
+        while came[best] do best = came[best]; table.insert(path, 1, best) end
+        return path
+      end
+      table.remove(open, bi)
+      inOpen[best] = nil
+      for _, l in ipairs(best._links) do
+        local n = l.node
+        local tentative = g[best] + l.weight
+        if g[n] == nil or tentative < g[n] then
+          came[n], g[n] = best, tentative
+          f[n] = tentative + heuristic(n, goal)
+          if not inOpen[n] then open[#open + 1] = n; inOpen[n] = true end
+        end
+      end
+    end
+    return nil
+  end
+  function graphClass:findPathWithIDs(startID, goalID, heuristic, adjacent)
+    local a, b = self._byId[startID], self._byId[goalID]
+    if not (a and b) then return nil end
+    local path = self:findPath(a, b, heuristic, adjacent)
+    if not path then return nil end
+    local ids = {}
+    for i, n in ipairs(path) do ids[i] = n.id end
+    return ids
+  end
+end

@@ -362,6 +362,72 @@ static void limit_instructions(lua_State *lua, lua_Debug *debug)
     luaL_error(lua, "probe instruction limit exceeded");
 }
 
+
+/* playdate.file.run(path, [env]): runs a .pdz that pdc compiled from a
+ * stray .lua file (LDtk keeps precomputed levels so). The path is in the
+ * bundle, with or without .pdz (or with .lua). Returns what the chunk
+ * returns. */
+static int file_run(lua_State *lua)
+{
+    const char *given = luaL_checkstring(lua, 1);
+    if (strstr(given, ".."))
+        return luaL_error(lua, "file.run: bad path %s", given);
+    char base[1024];
+    snprintf(base, sizeof base, "%s", given[0] == '/' ? given + 1 : given);
+    size_t blen = strlen(base);
+    if (blen > 4 && strcmp(base + blen - 4, ".lua") == 0)
+        base[blen - 4] = '\0';
+    const char *dir = image_bundle_dir();
+    char path[2048];
+    FILE *file = NULL;
+    for (int attempt = 0; attempt < 2 && !file; attempt++) {
+        snprintf(path, sizeof path, "%s/%s%s", dir ? dir : ".", base, attempt ? ".pdz" : "");
+        struct stat info;
+        if (stat(path, &info) == 0 && S_ISREG(info.st_mode))
+            file = fopen(path, "rb");
+    }
+    if (!file)
+        return luaL_error(lua, "file.run: no such file %s", given);
+    struct stat info;
+    if (fstat(fileno(file), &info) != 0 || info.st_size < 16 || info.st_size > MAX_PDZ) {
+        fclose(file);
+        return luaL_error(lua, "file.run: bad file %s", given);
+    }
+    size_t size = (size_t)info.st_size;
+    unsigned char *pdz = lua_newuserdatauv(lua, size, 0);
+    int ok = fread(pdz, 1, size, file) == size;
+    fclose(file);
+    if (!ok || memcmp(pdz, "Playdate PDZ", 12) != 0 || (read_le32(pdz + 12) & 0x40000000u))
+        return luaL_error(lua, "file.run: %s is not a readable pdz", given);
+    size_t offset = 0;
+    for (size_t pos = 16; pos + 4 <= size;) {
+        uint32_t entry = read_le32(pdz + pos);
+        const unsigned char *name = pdz + pos + 4;
+        const unsigned char *end = memchr(name, 0, size - pos - 4);
+        if (!end)
+            break;
+        size_t data = ((size_t)(end - pdz) + 4) & ~(size_t)3;
+        if ((entry & 15) == 1) {
+            offset = pos;
+            break;
+        }
+        pos = data + (entry >> 8);
+    }
+    if (!offset)
+        return luaL_error(lua, "file.run: no Lua in %s", given);
+    const char *error = load_chunk(lua, pdz, offset, base);
+    if (error)
+        return luaL_error(lua, "file.run: %s", error);
+    if (lua_istable(lua, 2)) {
+        lua_pushvalue(lua, 2);
+        if (!lua_setupvalue(lua, -2, 1))
+            lua_pop(lua, 1);
+    }
+    int before = lua_gettop(lua) - 1;
+    lua_call(lua, 0, LUA_MULTRET);
+    return lua_gettop(lua) - before;
+}
+
 int bundle_is_native(const char *bundle)
 {
     char path[4096];
@@ -452,6 +518,12 @@ lua_State *bundle_open(const char *bundle, void (*setup)(lua_State *),
             lua_newtable(lua);
             if (setup)
                 setup(lua);
+            lua_getfield(lua, -1, "file");
+            if (lua_istable(lua, -1)) {
+                lua_pushcfunction(lua, file_run);
+                lua_setfield(lua, -2, "run");
+            }
+            lua_pop(lua, 1);
             lua_setglobal(lua, "playdate");
             /* kEventInitLua: the C code registers its functions before
              * main.lua runs. */

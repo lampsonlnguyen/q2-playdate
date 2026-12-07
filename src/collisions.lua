@@ -147,7 +147,7 @@ end
 local function project(sprite, x, y, w, h, gx, gy, skip)
   local found = {}
   for _, other in ipairs(spritelib.getAllSprites()) do
-    if other ~= sprite and not skip[other] and other.collisionsEnabled ~= false
+    if other ~= sprite and not skip[other] and not other._noCollisions
       and groupsAllow(sprite, other) then
       local ox, oy, ow, oh = collideRect(other)
       if ox then
@@ -172,7 +172,7 @@ end
 -- final position and the collision list, in the SDK's collision format.
 local function resolve(sprite, gx, gy)
   local x, y, w, h = collideRect(sprite)
-  if x == nil or sprite.collisionsEnabled == false then return gx, gy, {} end
+  if x == nil or sprite._noCollisions then return gx, gy, {} end
   local offsetX, offsetY = sprite.x - x, sprite.y - y
   local skip, collisions = {}, {}
   local contacts = project(sprite, x, y, w, h, gx, gy, skip)

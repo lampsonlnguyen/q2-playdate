@@ -723,8 +723,8 @@ static void blit_source_rect(DrawTarget *target, const Image *image,
             int dx = x + ((flip & 1) ? (sx0 + sw - 1 - lx) : (lx - sx0));
             int dy = y + ((flip & 2) ? (sy0 + sh - 1 - ly) : (ly - sy0));
             if (target->screen && !ignore_offset) {
-                dx -= offset_x;
-                dy -= offset_y;
+                dx += offset_x;
+                dy += offset_y;
             }
             put_pixel(target, dx, dy, value, draw_mode,
                       clip_x, clip_y, clip_w, clip_h);
@@ -762,8 +762,8 @@ void image_blit_scaled(DrawTarget *target, const Image *image, int x, int y,
                 continue;
             int dx = x + ox, dy = y + oy;
             if (target->screen && !ignore_offset) {
-                dx -= offset_x;
-                dy -= offset_y;
+                dx += offset_x;
+                dy += offset_y;
             }
             put_pixel(target, dx, dy, value, draw_mode,
                       clip_x, clip_y, clip_w, clip_h);
@@ -819,8 +819,8 @@ void image_blit_rotated(DrawTarget *target, const Image *image, int x, int y,
             if (value >= 0) {
                 int ddx = x + ox, ddy = y + oy;
                 if (target->screen && !ignore_offset) {
-                    ddx -= offset_x;
-                    ddy -= offset_y;
+                    ddx += offset_x;
+                    ddy += offset_y;
                 }
                 put_pixel(target, ddx, ddy, value, draw_mode,
                           clip_x, clip_y, clip_w, clip_h);
@@ -846,8 +846,8 @@ void image_blit_faded(DrawTarget *target, const Image *image, int x, int y,
             int dx = x + image->xoff + sx;
             int dy = y + image->yoff + sy;
             if (target->screen && !ignore_offset) {
-                dx -= offset_x;
-                dy -= offset_y;
+                dx += offset_x;
+                dy += offset_y;
             }
             if (image_dither_value(dither, dx, dy) >= alpha)
                 continue;
@@ -1372,9 +1372,266 @@ static int lua_image_rotated_image(lua_State *lua)
     return 1;
 }
 
+
+/* --- Transforms, blur, blend, sampled drawing ---------------------------- */
+
+/* A logical pixel: 0 black, 1 white, -1 transparent. */
+static int logical_pixel(const Image *image, int x, int y)
+{
+    if (x < 0 || y < 0 || x >= image->width || y >= image->height)
+        return -1;
+    return source_pixel(image, x - image->xoff, y - image->yoff);
+}
+
+static void image_put(Image *image, int x, int y, int value)
+{
+    DrawTarget target = {image->bitmap, image->mask, image->width, image->height,
+                         image->rowbytes, 1, 0};
+    image_set_pixel(&target, x, y, value);
+}
+
+/* An untrimmed blank image with a mask, every pixel clear. */
+static Image *blank_with_mask(int width, int height)
+{
+    Image *image = image_new_blank(width, height, 2);
+    if (image && !image->mask) {
+        image->mask = calloc((size_t)height * image->rowbytes, 1);
+        if (!image->mask) {
+            image_free(image);
+            return NULL;
+        }
+    }
+    return image;
+}
+
+static double field_number(lua_State *lua, int index, const char *name, double fallback)
+{
+    lua_getfield(lua, index, name);
+    double value = lua_isnumber(lua, -1) ? lua_tonumber(lua, -1) : fallback;
+    lua_pop(lua, 1);
+    return value;
+}
+
+/* image:transformedImage(xform): the image under an affineTransform (a
+ * table with m11 m12 m21 m22 tx ty, src/compat.lua), about its centre,
+ * in a new image sized to the result. */
+static int lua_image_transformed_image(lua_State *lua)
+{
+    Image *src = image_check(lua, 1);
+    luaL_checktype(lua, 2, LUA_TTABLE);
+    double m11 = field_number(lua, 2, "m11", 1), m12 = field_number(lua, 2, "m12", 0);
+    double m21 = field_number(lua, 2, "m21", 0), m22 = field_number(lua, 2, "m22", 1);
+    double det = m11 * m22 - m12 * m21;
+    if (fabs(det) < 1e-9)
+        return luaL_error(lua, "transform cannot be inverted");
+    double hw = src->width / 2.0, hh = src->height / 2.0;
+    double corners[4][2] = {{-hw, -hh}, {hw, -hh}, {hw, hh}, {-hw, hh}};
+    double minx = 1e9, miny = 1e9, maxx = -1e9, maxy = -1e9;
+    for (int i = 0; i < 4; i++) {
+        double x = m11 * corners[i][0] + m12 * corners[i][1];
+        double y = m21 * corners[i][0] + m22 * corners[i][1];
+        if (x < minx) minx = x;
+        if (x > maxx) maxx = x;
+        if (y < miny) miny = y;
+        if (y > maxy) maxy = y;
+    }
+    int w = (int)ceil(maxx - minx), h = (int)ceil(maxy - miny);
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    if (w > 2048 || h > 2048)
+        return luaL_error(lua, "transformed image too large");
+    Image *out = blank_with_mask(w, h);
+    if (!out)
+        return luaL_error(lua, "out of memory");
+    double i11 = m22 / det, i12 = -m12 / det, i21 = -m21 / det, i22 = m11 / det;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            double ox = x + 0.5 + minx, oy = y + 0.5 + miny;
+            double sx = i11 * ox + i12 * oy + hw, sy = i21 * ox + i22 * oy + hh;
+            int value = logical_pixel(src, (int)floor(sx), (int)floor(sy));
+            if (value >= 0)
+                image_put(out, x, y, value);
+        }
+    image_push(lua, out);
+    return 1;
+}
+
+/* Grey levels (0 black .. 1 white; clear counts as white) of an image. */
+static float *grey_levels(const Image *image)
+{
+    float *grey = malloc(sizeof *grey * (size_t)image->width * image->height);
+    if (!grey)
+        return NULL;
+    for (int y = 0; y < image->height; y++)
+        for (int x = 0; x < image->width; x++)
+            grey[y * image->width + x] = logical_pixel(image, x, y) == 0 ? 0.0f : 1.0f;
+    return grey;
+}
+
+static Image *dithered(const float *grey, int w, int h, int dither, int xphase, int yphase)
+{
+    Image *out = image_new_blank(w, h, 1);
+    if (!out)
+        return NULL;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            double threshold = image_dither_value(dither, x + xphase, y + yphase);
+            image_put(out, x, y, grey[y * w + x] > threshold ? 1 : 0);
+        }
+    return out;
+}
+
+/* image:blurredImage(radius, numPasses, ditherType, [padEdges, [xPhase,
+ * [yPhase]]]): box blur passes, then dithered back to 1 bit. */
+static int lua_image_blurred_image(lua_State *lua)
+{
+    Image *src = image_check(lua, 1);
+    int radius = (int)luaL_optinteger(lua, 2, 1);
+    int passes = (int)luaL_optinteger(lua, 3, 1);
+    int dither = (int)luaL_optinteger(lua, 4, 7);
+    int pad = lua_toboolean(lua, 5);
+    int xphase = (int)luaL_optinteger(lua, 6, 0), yphase = (int)luaL_optinteger(lua, 7, 0);
+    if (radius < 0) radius = 0;
+    if (radius > 64) radius = 64;
+    if (passes < 1) passes = 1;
+    if (passes > 8) passes = 8;
+    int margin = pad ? radius * passes : 0;
+    int w = src->width + 2 * margin, h = src->height + 2 * margin;
+    float *grey = malloc(sizeof *grey * (size_t)w * h);
+    float *tmp = malloc(sizeof *tmp * (size_t)w * h);
+    if (!grey || !tmp) {
+        free(grey);
+        free(tmp);
+        return luaL_error(lua, "out of memory");
+    }
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+            grey[y * w + x] = logical_pixel(src, x - margin, y - margin) == 0 ? 0.0f : 1.0f;
+    for (int pass = 0; pass < passes && radius > 0; pass++) {
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                float sum = 0;
+                int n = 0;
+                for (int k = -radius; k <= radius; k++) {
+                    int xx = x + k < 0 ? 0 : x + k >= w ? w - 1 : x + k;
+                    sum += grey[y * w + xx];
+                    n++;
+                }
+                tmp[y * w + x] = sum / n;
+            }
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                float sum = 0;
+                int n = 0;
+                for (int k = -radius; k <= radius; k++) {
+                    int yy = y + k < 0 ? 0 : y + k >= h ? h - 1 : y + k;
+                    sum += tmp[yy * w + x];
+                    n++;
+                }
+                grey[y * w + x] = sum / n;
+            }
+    }
+    Image *out = dithered(grey, w, h, dither, xphase, yphase);
+    free(grey);
+    free(tmp);
+    if (!out)
+        return luaL_error(lua, "out of memory");
+    image_push(lua, out);
+    return 1;
+}
+
+/* image:blendWithImage(image, alpha, ditherType): alpha of this image and
+ * the rest of the other, dithered. */
+static int lua_image_blend_with_image(lua_State *lua)
+{
+    Image *a = image_check(lua, 1);
+    Image *b = image_check(lua, 2);
+    double alpha = luaL_checknumber(lua, 3);
+    int dither = (int)luaL_optinteger(lua, 4, 7);
+    int w = a->width, h = a->height;
+    float *ga = grey_levels(a), *gb = grey_levels(b);
+    if (!ga || !gb) {
+        free(ga);
+        free(gb);
+        return luaL_error(lua, "out of memory");
+    }
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            float other = (x < b->width && y < b->height) ? gb[y * b->width + x] : 1.0f;
+            ga[y * w + x] = (float)(alpha * ga[y * w + x] + (1 - alpha) * other);
+        }
+    Image *out = dithered(ga, w, h, dither, 0, 0);
+    free(ga);
+    free(gb);
+    if (!out)
+        return luaL_error(lua, "out of memory");
+    image_push(lua, out);
+    return 1;
+}
+
+/* image:drawSampled(x, y, width, height, centerx, centery, dxx, dyx, dxy,
+ * dyy, dx, dy, z, tiltAngle, tile): each pixel of the target rect, taken
+ * relative to (centerx, centery) as fractions of the rect, through the
+ * matrix to image coordinates plus (dx, dy); a tilt gives the plane
+ * perspective, seen from distance z. */
+static int lua_image_draw_sampled(lua_State *lua)
+{
+    Image *image = image_check(lua, 1);
+    int x0 = (int)luaL_checknumber(lua, 2), y0 = (int)luaL_checknumber(lua, 3);
+    int w = (int)luaL_checknumber(lua, 4), h = (int)luaL_checknumber(lua, 5);
+    double cx = luaL_optnumber(lua, 6, 0.5), cy = luaL_optnumber(lua, 7, 0.5);
+    double dxx = luaL_optnumber(lua, 8, 1), dyx = luaL_optnumber(lua, 9, 0);
+    double dxy = luaL_optnumber(lua, 10, 0), dyy = luaL_optnumber(lua, 11, 1);
+    double ddx = luaL_optnumber(lua, 12, 0), ddy = luaL_optnumber(lua, 13, 0);
+    double z = luaL_optnumber(lua, 14, 100);
+    double tilt = luaL_optnumber(lua, 15, 0) * 3.14159265358979323846 / 180.0;
+    int tile = lua_toboolean(lua, 16);
+    DrawTarget *target;
+    int mode, ox, oy, clx, cly, clw, clh;
+    current_state(&target, &mode, &ox, &oy, &clx, &cly, &clw, &clh);
+    if (!target || w <= 0 || h <= 0)
+        return 0;
+    if (!target->screen)
+        ox = oy = 0;
+    double ct = cos(tilt), st = sin(tilt);
+    double ox0 = cx * w, oy0 = cy * h;
+    for (int py = 0; py < h; py++) {
+        double ry = py - oy0;
+        double scale = 1, ryp = ry;
+        if (tilt != 0) {
+            double denom = z * ct - ry * st;
+            if (denom <= 1e-6)
+                continue;
+            scale = z / denom;
+            ryp = ry * scale / (ct != 0 ? ct : 1e-6);
+        }
+        for (int px = 0; px < w; px++) {
+            double rx = (px - ox0) * scale;
+            double ix = dxx * rx + dyx * ryp + ddx;
+            double iy = dxy * rx + dyy * ryp + ddy;
+            int sx = (int)floor(ix), sy = (int)floor(iy);
+            if (tile) {
+                sx %= image->width;
+                sy %= image->height;
+                if (sx < 0) sx += image->width;
+                if (sy < 0) sy += image->height;
+            }
+            int value = logical_pixel(image, sx, sy);
+            if (value < 0)
+                continue;
+            put_pixel(target, x0 + px + ox, y0 + py + oy, value, mode, clx, cly, clw, clh);
+        }
+    }
+    return 0;
+}
+
 static const luaL_Reg image_methods[] = {
     {"new", lua_image_new},
     {"getSize", lua_image_get_size},
+    {"transformedImage", lua_image_transformed_image},
+    {"blurredImage", lua_image_blurred_image},
+    {"blendWithImage", lua_image_blend_with_image},
+    {"drawSampled", lua_image_draw_sampled},
     {"getPixel", lua_image_get_pixel},
     {"draw", lua_image_draw},
     {"drawIgnoringOffset", lua_image_draw_ignoring_offset},
@@ -2540,6 +2797,24 @@ static const luaL_Reg point_methods[] = {
     {NULL, NULL},
 };
 
+
+/* image.width and image.height read as fields, as on the Playdate. */
+static int lua_image_index(lua_State *lua)
+{
+    if (lua_type(lua, 2) == LUA_TSTRING) {
+        const char *key = lua_tostring(lua, 2);
+        if (strcmp(key, "width") == 0 || strcmp(key, "height") == 0) {
+            Image *image = image_check(lua, 1);
+            lua_pushinteger(lua, key[0] == 'w' ? image->width : image->height);
+            return 1;
+        }
+    }
+    lua_getfield(lua, LUA_REGISTRYINDEX, REG_IMAGE);
+    lua_pushvalue(lua, 2);
+    lua_rawget(lua, -2);
+    return 1;
+}
+
 /* --- Installation -------------------------------------------------------- */
 
 /* Make a table that doubles as a metatable: __index = itself, plus __gc. */
@@ -2585,6 +2860,8 @@ void image_install(lua_State *lua)
     set_int(lua, "kDitherTypeBayer4x4", 6);
     set_int(lua, "kDitherTypeBayer8x8", 7);
     finish_table(lua, lua_image_gc);
+    lua_pushcfunction(lua, lua_image_index);
+    lua_setfield(lua, -2, "__index");
     lua_pushvalue(lua, -1);
     lua_setfield(lua, LUA_REGISTRYINDEX, REG_IMAGE);
     lua_setfield(lua, -2, "image");
