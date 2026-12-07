@@ -77,10 +77,23 @@ end
 -- Called by the runner before each playdate.update with the buttons now
 -- down, those pressed and released since the last frame, and the crank's
 -- turn in degrees since the last frame (not consumed).
+local inputFrames = 0
 function pd._q2input(down, pressed, released, crank)
-  if native.env("Q2_DEBUG_SPRITES") and pd._q2frameDebug then
-    print("  black at the next frame " .. native.screenBlack())
-    pd._q2frameDebug = nil
+  inputFrames = inputFrames + 1
+  if native.env("Q2_DEBUG_SPRITES") then
+    if pd._q2frameDebug then
+      print("  black at the next frame " .. native.screenBlack())
+      pd._q2frameDebug = nil
+    end
+    if inputFrames == 299 then
+      local calls = {}
+      for k, v in pairs(pd._q2calls or {}) do calls[#calls + 1] = k .. "=" .. v end
+      table.sort(calls)
+      local screen, depth, ox, oy = native.target()
+      print(string.format("frame 299: black %d, screen %s, stack %d, offset %d,%d, inverted %s, calls %s",
+        native.screenBlack(), tostring(screen), depth, ox, oy,
+        tostring(pd.display.getInverted and pd.display.getInverted()), table.concat(calls, " ")))
+    end
   end
   current = down
   if crank ~= 0 then
