@@ -58,3 +58,18 @@ enum { LIB_MISS = 99 };
 int library_hit_card(int x, int y);
 /* Which pause-menu row a tap lands on, or -1. */
 int library_hit_menu(int x, int y, int rows);
+
+/* Get Games (itch.io): a page of titles, then "Next page" / "Previous
+ * page" rows (kind 1 / 2; 0 is a game). busy: 0 idle, 1 loading the
+ * page, 2 downloading the selected game; tick animates it. */
+enum { STORE_ROWS = 6, STORE_TOP = LIB_BAR_H + 12, STORE_ROW_H = 31 };
+typedef struct {
+    const char *const *labels;
+    const int *kinds;
+    int rows, selected, page, busy;
+    const char *message;
+    unsigned tick;
+} StoreView;
+void library_draw_store(uint32_t *view, const StoreView *store);
+/* The visible row (0..STORE_ROWS-1) at a point, or -1. */
+int library_hit_store(int x, int y);

@@ -575,3 +575,107 @@ void library_draw_error(uint32_t *view, const char *error, const char *build)
     hint(view, &hx, VIEW_H - 28, "Centre", "Dismiss");
     hint(view, &hx, VIEW_H - 28, "Return", "Dismiss");
 }
+
+/* ---- Get Games ----------------------------------------------------------- */
+
+/* A small Playdate standing in for a game's icon: the console's yellow
+ * body and a screen with the title's first letter. */
+static void store_icon(uint32_t *view, int x, int y, const char *title, unsigned dim)
+{
+    round_rect(view, x, y, 26, 26, 6, launch_mix(0xffc500, theme.box, dim), 255);
+    round_rect(view, x + 4, y + 4, 18, 14, 2, launch_mix(PAPER, theme.box, dim), 255);
+    char letter[8] = "?";
+    for (const char *p = title; *p; p++)
+        if ((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9')) {
+            letter[0] = (char)(*p >= 'a' && *p <= 'z' ? *p - 32 : *p);
+            letter[1] = 0;
+            break;
+        }
+    text(view, letter, x + 13, y + 5, launch_mix(INK, theme.box, dim), 62, 1, 0);
+}
+
+void library_draw_store(uint32_t *view, const StoreView *store)
+{
+    ensure_theme();
+    memcpy(view, backdrop, sizeof backdrop);
+    char right[32];
+    snprintf(right, sizeof right, "itch.io  -  Page %d", store->page > 0 ? store->page : 1);
+    top_bar(view, "Get Games", right);
+
+    uint32_t panel = theme.light ? launch_mix(theme.box, 0xffffff, 150) : launch_mix(theme.box, 0xffffff, 22);
+    int px = 12, pw = VIEW_W - 24, ph = STORE_ROWS * STORE_ROW_H + 8;
+    round_rect(view, px + 2, STORE_TOP + 4, pw, ph, 14, 0x000000, 50);
+    round_rect(view, px, STORE_TOP, pw, ph, 14, panel, 255);
+
+    int first = store->selected / STORE_ROWS * STORE_ROWS;
+    for (int r = 0; r < STORE_ROWS && first + r < store->rows; r++) {
+        int item = first + r, on = item == store->selected;
+        int y = STORE_TOP + 4 + r * STORE_ROW_H;
+        int kind = store->kinds[item];
+        if (on)
+            round_rect(view, px + 4, y, pw - 8, STORE_ROW_H - 2, 10, theme.pick, 255);
+        else if (r > 0 && item - 1 != store->selected)
+            fill(view, px + 44, y - 1, pw - 60, 1, theme.text, 40);
+        uint32_t ink = on ? 0xffffff : theme.title;
+        if (kind == 0) {
+            store_icon(view, px + 10, y + 2, store->labels[item], 0);
+            int busy_here = on && store->busy == 2;
+            text(view, store->labels[item], px + 46, y + 8, ink, 90, 0, pw - 60 - (on ? 90 : 0));
+            if (on && !busy_here)
+                text(view, "Download", px + pw - 14, y + 9, 0xffffff, 74, 2, 0);
+        } else {
+            const char *label = kind == 1 ? "Next page  >" : "<  Previous page";
+            text(view, label, px + pw / 2, y + 8, on ? 0xffffff : theme.pick, 90, 1, 0);
+        }
+    }
+    if (store->rows > STORE_ROWS) {
+        /* a scroll thumb along the panel's right edge */
+        int track = ph - 24, pages = (store->rows + STORE_ROWS - 1) / STORE_ROWS;
+        int thumb = track / pages, at = first / STORE_ROWS;
+        round_rect(view, px + pw - 5, STORE_TOP + 12 + at * thumb, 3, thumb, 2, theme.text, 120);
+    }
+
+    /* The status line: loading or downloading (with a moving bar), or a
+     * message such as "Added to your library". */
+    int sy = STORE_TOP + ph + 10;
+    if (store->busy) {
+        const char *what = store->busy == 2 ? "Downloading" : "Loading itch.io";
+        char line[160];
+        if (store->busy == 2 && store->selected < store->rows)
+            snprintf(line, sizeof line, "%s %s", what, store->labels[store->selected]);
+        else
+            snprintf(line, sizeof line, "%s", what);
+        text(view, line, 16, sy - 2, theme.title, 78, 0, VIEW_W - 32);
+        int bx = 16, bw = VIEW_W - 32, by = sy + 16;
+        round_rect(view, bx, by, bw, 5, 3, theme.text, 60);
+        int seg = bw / 4, pos = (int)(store->tick * 6 % (unsigned)(bw + seg)) - seg;
+        int l = pos < 0 ? 0 : pos, rr = pos + seg > bw ? bw : pos + seg;
+        if (rr > l)
+            round_rect(view, bx + l, by, rr - l, 5, 3, theme.pick, 255);
+    } else if (store->message && store->message[0]) {
+        int ok = strstr(store->message, "Added") != NULL;
+        int w = text_width(store->message, 80) + 28;
+        if (w > VIEW_W - 32)
+            w = VIEW_W - 32;
+        uint32_t chip = ok ? 0x30d158 : theme.light ? launch_mix(theme.box, 0x000000, 26) : launch_mix(theme.box, 0xffffff, 34);
+        round_rect(view, (VIEW_W - w) / 2, sy - 4, w, 24, 12, chip, 255);
+        text(view, store->message, VIEW_W / 2, sy + 1, ok ? 0xffffff : theme.title, 80, 1, w - 20);
+    }
+
+    int hx = 14;
+    if (store->busy) {
+        hint(view, &hx, VIEW_H - 28, "Return", "Cancel");
+    } else {
+        hint(view, &hx, VIEW_H - 28, "Wheel", "Choose");
+        hint(view, &hx, VIEW_H - 28, "Centre", "Download");
+        hint(view, &hx, VIEW_H - 28, "Return", "Back");
+    }
+}
+
+int library_hit_store(int x, int y)
+{
+    if (x < 12 || x >= VIEW_W - 12 || y < STORE_TOP + 4)
+        return -1;
+    int row = (y - STORE_TOP - 4) / STORE_ROW_H;
+    return row < STORE_ROWS ? row : -1;
+}

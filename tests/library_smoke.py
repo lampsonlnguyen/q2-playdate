@@ -42,7 +42,7 @@ def main():
         env = dict(os.environ, Q2_POPUP=THEME)
         subprocess.run(runner + [player, "--library-preview", str(out), "0", str(carded), str(plain)],
                        check=True, env=env, timeout=120)
-        for name in ("library", "library-scroll", "menu", "error"):
+        for name in ("library", "library-scroll", "menu", "error", "store", "store-download"):
             read_ppm(out / f"{name}.ppm")  # checks the size
         px = read_ppm(out / "library.ppm")
         # The corner is the theme's background (dark).
@@ -55,6 +55,9 @@ def main():
         assert centre[0] > 120, centre  # the card's white box shows as paper
         menu = read_ppm(out / "menu.ppm")
         assert any(near(pixel(menu, x, 62 + 8 + 34 + 15), PICK) for x in range(60, 300)), "menu row"
+        store = read_ppm(out / "store.ppm")
+        # Row 1 (selected) of Get Games is highlighted in the accent.
+        assert any(near(pixel(store, x, 48 + 4 + 31 + 15), PICK) for x in range(60, 300)), "store row"
     print("Library UI smoke test passed")
 
 

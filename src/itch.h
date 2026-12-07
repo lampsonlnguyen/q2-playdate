@@ -1,7 +1,8 @@
 #pragma once
 
-#include "picker.h"
+#include <stdint.h>
 
-typedef void (*ItchPresent)(void *context, uint8_t picture[PICKER_HEIGHT][PICKER_WIDTH]);
+/* Shows a 375 x 320 colour view (src/library.h). */
+typedef void (*ItchPresent)(void *context, const uint32_t *view);
 
 void itch_browse(int input, ItchPresent present, void *context);

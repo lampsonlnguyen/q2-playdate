@@ -2076,6 +2076,20 @@ int card_library_preview(const char *outdir, int selected, int count, char **bun
                        Q2_BUILD_ID);
     snprintf(path, sizeof path, "%s/error.ppm", outdir);
     write_view(path, view);
+    static const char *const titles[] = {"Bloom", "Crankin's Time Travel Adventure", "Daily Driver",
+                                         "Pick Pack Pup", "Saturday Edition", "Whitewater Wipeout",
+                                         "Lost Your Marbles", ""};
+    static const int kinds[] = {0, 0, 0, 0, 0, 0, 0, 1};
+    StoreView store = {titles, kinds, 8, 1, 1, 0, "Added to your library", 0};
+    library_draw_store(view, &store);
+    snprintf(path, sizeof path, "%s/store.ppm", outdir);
+    write_view(path, view);
+    store.busy = 2;
+    store.tick = 20;
+    store.message = "";
+    library_draw_store(view, &store);
+    snprintf(path, sizeof path, "%s/store-download.ppm", outdir);
+    write_view(path, view);
     return 0;
 }
 
@@ -2084,9 +2098,9 @@ static uint32_t view_color(void *context, int x, int y)
     return ((const uint32_t *)context)[y * VIEW_W + x];
 }
 
-static void present_browser(void *context, uint8_t picture[PICKER_HEIGHT][PICKER_WIDTH])
+static void present_browser(void *context, const uint32_t *view)
 {
-    display_frame(context, picture, 0);
+    display_paint(context, view_color, (void *)view);
 }
 
 static int traceback_handler(lua_State *lua)

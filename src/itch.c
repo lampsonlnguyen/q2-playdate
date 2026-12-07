@@ -2,6 +2,7 @@
 
 #include "itch.h"
 #include "card.h"
+#include "library.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -16,7 +17,7 @@
 
 #define HELPER CARD_ROOT "/q2-playdate-itch"
 
-enum { LIMIT = 80, ROWS = 7, ROW_HEIGHT = 23 };
+enum { LIMIT = 80, ROWS = STORE_ROWS };
 
 typedef struct {
     char titles[LIMIT][96];
@@ -156,35 +157,25 @@ static void choose(Browser *browser)
         snprintf(browser->message, sizeof browser->message, "Could not start itch.io helper");
 }
 
-static void draw(const Browser *browser, uint8_t picture[PICKER_HEIGHT][PICKER_WIDTH])
+static void draw(const Browser *browser, uint32_t *view, unsigned tick)
 {
-    memset(picture, 0, PICKER_WIDTH * PICKER_HEIGHT);
-    picker_label(picture, 16, 12, "GET GAMES / ITCH.IO", 46, 1);
-    int first = browser->selected / ROWS * ROWS;
-    for (int row = 0; row < ROWS && first + row < row_count(browser); row++) {
-        int item = first + row;
-        int y = 34 + row * ROW_HEIGHT;
-        int selected = item == browser->selected;
-        const char *title = item < browser->count ? browser->titles[item] :
-            (browser->more && item == browser->count ? "NEXT PAGE" : "PREVIOUS PAGE");
-        if (selected)
-            for (int i = y - 4; i < y + 15; i++)
-                memset(&picture[i][10], 1, 380);
-        picker_label(picture, 16, y, title, 46, !selected);
+    static const char *labels[LIMIT + 2];
+    static int kinds[LIMIT + 2];
+    int rows = row_count(browser);
+    for (int i = 0; i < rows; i++) {
+        kinds[i] = i < browser->count ? 0 : browser->more && i == browser->count ? 1 : 2;
+        labels[i] = kinds[i] ? "" : browser->titles[i];
     }
-    if (browser->message[0]) {
-        picker_label(picture, 16, 198, browser->message, 46, 1);
-        if (strlen(browser->message) > 46)
-            picker_label(picture, 16, 212, browser->message + 46, 46, 1);
-    } else {
-        picker_label(picture, 16, 214, "CENTRE DOWNLOAD  RETURN BACK", 46, 1);
-    }
+    StoreView store = {labels, kinds, rows, browser->selected, browser->page,
+                       browser->pid ? (browser->downloading ? 2 : 1) : 0, browser->message, tick};
+    library_draw_store(view, &store);
 }
 
 void itch_browse(int input, ItchPresent present, void *context)
 {
     static Browser browser;
-    static uint8_t picture[PICKER_HEIGHT][PICKER_WIDTH];
+    static uint32_t view[VIEW_W * VIEW_H];
+    unsigned tick = 0, drawn = ~0u;
     memset(&browser, 0, sizeof browser);
     browser.page = 1;
     browser.fd = -1;
@@ -201,8 +192,17 @@ void itch_browse(int input, ItchPresent present, void *context)
                 finish(&browser, ended > 0 && WIFEXITED(status) && !WEXITSTATUS(status));
             }
         }
-        draw(&browser, picture);
-        present(context, picture);
+        /* Repaint when the page or selection changes, and while busy
+         * (the moving bar). */
+        unsigned state = (unsigned)browser.selected * 7919u + (unsigned)browser.count * 131u +
+                         (unsigned)browser.page * 17u + (browser.pid ? 1u : 0u) +
+                         (unsigned)(unsigned char)browser.message[0] * 3u + (unsigned)strlen(browser.message);
+        tick++;
+        if (state != drawn || browser.pid) {
+            draw(&browser, view, tick);
+            present(context, view);
+            drawn = state;
+        }
 
         struct pollfd event = {.fd = input, .events = POLLIN};
         int ready = poll(&event, 1, 50);
@@ -237,15 +237,11 @@ void itch_browse(int input, ItchPresent present, void *context)
                 move(&browser, direction);
                 browser.wheel -= direction * 26;
             }
-        } else if (!browser.pid && sscanf(packet, "t u %d %d", &pos, &axis) == 2 &&
-                   pos >= GAME_LEFT && pos < GAME_LEFT + GAME_WIDTH &&
-                   axis >= GAME_TOP && axis < GAME_TOP + GAME_HEIGHT) {
-            int y = (axis - GAME_TOP) * 5 / 4;
-            if (y < 30)
-                continue;
-            int row = (y - 30) / ROW_HEIGHT;
+        } else if (!browser.pid && sscanf(packet, "t u %d %d", &pos, &axis) == 2) {
+            /* Touch coordinates are the view's (landscape). */
+            int row = library_hit_store(pos, axis);
             int item = browser.selected / ROWS * ROWS + row;
-            if (row >= 0 && row < ROWS && item < row_count(&browser)) {
+            if (row >= 0 && item < row_count(&browser)) {
                 browser.selected = item;
                 choose(&browser);
             }

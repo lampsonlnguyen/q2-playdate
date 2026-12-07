@@ -39,7 +39,7 @@ python3 tools/launch_anim.py my-console.gif launch.q2la --screen X,Y,W,H --title
 
 `--screen` is the console's display in the GIF in pixels, and `--title-from` the first frame on which the game's card replaces what the GIF shows (leave both out to play the GIF as it is). The tool needs Pillow and NumPy. An empty file named `.emuhub/q2-playdate/launch-off` turns the animation off.
 
-`q2-playdate --launch-preview Game.pdx outdir [launch.q2la]` writes the animation for a game as PPM files, named with how long each stays up (`Q2_POPUP` sets the theme). `q2-playdate --library-preview outdir N Game.pdx...` writes the library (with game N selected, and mid-slide), the pause menu and the error screen.
+`q2-playdate --launch-preview Game.pdx outdir [launch.q2la]` writes the animation for a game as PPM files, named with how long each stays up (`Q2_POPUP` sets the theme). `q2-playdate --library-preview outdir N Game.pdx...` writes the library (with game N selected, and mid-slide), the pause menu, the error screen and Get Games.
 
 ## Lua games
 
@@ -84,7 +84,7 @@ Q2_FRAMES=120 Q2_CRANK=3 Q2_BUTTONS="30:32,32:0" Q2_FRAME_OUT=frame.pbm build/ho
 
 ## Download free games from itch.io
 
-Connect the Q2 to Wi-Fi. In the game library, press **Play/Pause** or tap **Get Games** to open itch.io's free Playdate catalog. Browse with the wheel or Previous/Next, press **Centre** to download, and press **Return** to go back or cancel. The library refreshes when you return.
+Connect the Q2 to Wi-Fi. In the game library, press **Play/Pause** or tap **Get Games** to open itch.io's free Playdate catalog, drawn in the same theme as the library: a list of titles with the page number, a moving bar while a page loads or a game downloads, and a green "Added to your library" when it is done. Browse with the wheel or Previous/Next, press **Centre** (or tap a row) to download, and press **Return** to go back or cancel. The library refreshes when you return.
 
 The downloader accepts guest-accessible ZIPs containing one unpacked bundle: a Lua game with `main.pdz`, a C game with `pdex.bin`, or one with both. It skips paid downloads and encrypted bundles. A downloaded game may still require Playdate APIs the player does not implement. Only launch games from creators you trust. Downloads are staged on the microSD card, with a 48 MiB download and 64 MiB unpacked limit. Existing installs are preserved. The helper uses the packaged TLS trust bundle, which can be supplied at build time with `Q2_CA_BUNDLE`.
 
