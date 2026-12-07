@@ -1418,7 +1418,7 @@ static double field_number(lua_State *lua, int index, const char *name, double f
 static int lua_image_transformed_image(lua_State *lua)
 {
     Image *src = image_check(lua, 1);
-    luaL_checktype(lua, 2, LUA_TTABLE);
+    luaL_argcheck(lua, lua_istable(lua, 2) || lua_isuserdata(lua, 2), 2, "affineTransform expected");
     double m11 = field_number(lua, 2, "m11", 1), m12 = field_number(lua, 2, "m12", 0);
     double m21 = field_number(lua, 2, "m21", 0), m22 = field_number(lua, 2, "m22", 1);
     double det = m11 * m22 - m12 * m21;

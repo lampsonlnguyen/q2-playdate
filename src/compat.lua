@@ -306,6 +306,23 @@ end
 ---------------------------------------------------------------------------
 
 local geo = pd.geometry
+-- Geometry objects are userdata, as on the Playdate (CoreLibs tells them
+-- from numbers with type(x) == "userdata"); their fields live in the
+-- userdata's user value.
+local box, getuv = native.box, debug.getuservalue
+local function geometryClass(class, aliases)
+  class.__index = function(u, k)
+    if aliases and aliases[k] then k = aliases[k] end
+    local v = (getuv(u, 1))[k]
+    if v ~= nil then return v end
+    return class[k]
+  end
+  class.__newindex = function(u, k, v)
+    if aliases and aliases[k] then k = aliases[k] end
+    (getuv(u, 1))[k] = v
+  end
+  return class
+end
 local sqrt, sin, cos, atan, rad, deg = math.sqrt, math.sin, math.cos, math.atan, math.rad, math.deg
 local abs, floor, ceil, min, max = math.abs, math.floor, math.ceil, math.min, math.max
 geo.kUnflipped, geo.kFlippedX, geo.kFlippedY, geo.kFlippedXY = 0, 1, 2, 3
@@ -324,23 +341,10 @@ local function xyOf(a, b)
 end
 
 -- vector2D
-local vector = {}
-vector.__index = vector
+local vector = geometryClass({}, {x = "dx", y = "dy"})
 vector.__name = "playdate.geometry.vector2D"
 geo.vector2D = vector
-local function newVector(x, y) return setmetatable({dx = x, dy = y, x = x, y = y}, vector) end
--- dx/dy and x/y are the same values: keep them in step.
-vector.__index = function(v, k)
-  if k == "x" then return rawget(v, "dx") end
-  if k == "y" then return rawget(v, "dy") end
-  return vector[k]
-end
-vector.__newindex = function(v, k, value)
-  if k == "x" or k == "dx" then rawset(v, "dx", value)
-  elseif k == "y" or k == "dy" then rawset(v, "dy", value)
-  else rawset(v, k, value) end
-end
-newVector = function(x, y) return setmetatable({dx = x or 0, dy = y or 0}, vector) end
+local function newVector(x, y) return box(vector, {dx = x or 0, dy = y or 0}) end
 function vector.new(x, y) return newVector(x, y) end
 function vector.newPolar(length, angle)
   local a = rad(angle)
@@ -387,12 +391,11 @@ vector.__mul = function(a, b)
 end
 
 -- lineSegment
-local segment = {}
-segment.__index = segment
+local segment = geometryClass({})
 segment.__name = "playdate.geometry.lineSegment"
 geo.lineSegment = segment
 local function newSegment(x1, y1, x2, y2)
-  return setmetatable({x1 = x1, y1 = y1, x2 = x2, y2 = y2}, segment)
+  return box(segment, {x1 = x1, y1 = y1, x2 = x2, y2 = y2})
 end
 function segment.new(x1, y1, x2, y2) return newSegment(x1, y1, x2, y2) end
 function segment:copy() return newSegment(self.x1, self.y1, self.x2, self.y2) end
@@ -459,15 +462,14 @@ function segment.__tostring(s) return string.format("(%g, %g)-(%g, %g)", s.x1, s
 segment.__mul = function(s, t) return t:transformedLineSegment(s) end
 
 -- arc: angles in degrees, 0 up, clockwise.
-local arc = {}
-arc.__index = arc
+local arc = geometryClass({})
 arc.__name = "playdate.geometry.arc"
 geo.arc = arc
 function arc.new(x, y, radius, startAngle, endAngle, direction)
   local clockwise = direction
   if clockwise == nil then clockwise = endAngle >= startAngle end
-  return setmetatable({x = x, y = y, radius = radius, startAngle = startAngle,
-                       endAngle = endAngle, clockwise = clockwise}, arc)
+  return box(arc, {x = x, y = y, radius = radius, startAngle = startAngle,
+                       endAngle = endAngle, clockwise = clockwise})
 end
 function arc:copy()
   return arc.new(self.x, self.y, self.radius, self.startAngle, self.endAngle, self.clockwise)
@@ -493,13 +495,12 @@ function arc:pointOnArc(distance, extend)
 end
 
 -- polygon
-local polygon = {}
-polygon.__index = polygon
+local polygon = geometryClass({})
 polygon.__name = "playdate.geometry.polygon"
 geo.polygon = polygon
 function polygon.new(...)
   local args = {...}
-  local p = setmetatable({_x = {}, _y = {}, _closed = false}, polygon)
+  local p = box(polygon, {_x = {}, _y = {}, _closed = false})
   if #args == 1 and type(args[1]) == "number" then
     for i = 1, args[1] do p._x[i], p._y[i] = 0, 0 end
     return p
@@ -523,7 +524,7 @@ function polygon.new(...)
   return p
 end
 function polygon:copy()
-  local c = setmetatable({_x = {}, _y = {}, _closed = self._closed}, polygon)
+  local c = box(polygon, {_x = {}, _y = {}, _closed = self._closed})
   for i = 1, #self._x do c._x[i], c._y[i] = self._x[i], self._y[i] end
   return c
 end
@@ -608,13 +609,12 @@ function polygon.__mul(p, t) return t:transformedPolygon(p) end
 function polygon.__tostring(p) return "polygon(" .. #p._x .. ")" end
 
 -- affineTransform: x' = m11 x + m12 y + tx, y' = m21 x + m22 y + ty
-local transform = {}
-transform.__index = transform
+local transform = geometryClass({})
 transform.__name = "playdate.geometry.affineTransform"
 geo.affineTransform = transform
 function transform.new(m11, m12, m21, m22, tx, ty)
   if m11 == nil then m11, m12, m21, m22, tx, ty = 1, 0, 0, 1, 0, 0 end
-  return setmetatable({m11 = m11, m12 = m12, m21 = m21, m22 = m22, tx = tx, ty = ty}, transform)
+  return box(transform, {m11 = m11, m12 = m12, m21 = m21, m22 = m22, tx = tx, ty = ty})
 end
 function transform:copy() return transform.new(self.m11, self.m12, self.m21, self.m22, self.tx, self.ty) end
 function transform:reset()
@@ -794,6 +794,18 @@ function spritelib.setClipRectsInRange() end
 function spritelib.clearClipRectsInRange() end
 function spritelib.setAlwaysRedraw() end
 function spritelib.getAlwaysRedraw() return false end
+do
+  local setBounds = spritelib.setBounds
+  function spritelib:setBounds(x, y, w, h)
+    if type(x) ~= "number" then x, y, w, h = x.x, x.y, x.width, x.height end
+    return setBounds(self, x, y, w, h)
+  end
+  local moveTo = spritelib.moveTo
+  function spritelib:moveTo(x, y)
+    if type(x) ~= "number" then x, y = x.x, x.y end
+    return moveTo(self, x, y)
+  end
+end
 function spritelib:getCenterPoint() return geo.point.new(self.centerX, self.centerY) end
 function spritelib:getCollideBounds() return geo.rect.new(self:getCollideRect()) end
 function spritelib:getCollideRectRelative() return self:getCollideRect() end
@@ -860,15 +872,30 @@ end
 function spritelib.querySpriteInfoAlongLine(x1, y1, x2, y2)
   if type(x1) ~= "number" then x1, y1, x2, y2 = x1.x1, x1.y1, x1.x2, x1.y2 end
   local info = {}
-  local line = newSegment(x1, y1, x2, y2)
-  local length = line:length()
+  local dx, dy = x2 - x1, y2 - y1
   for _, s in ipairs(spritelib.querySpritesAlongLine(x1, y1, x2, y2)) do
-    local hit, points = line:intersectsRect(geo.rect.new(s:getCollideRect()):offsetBy(s:getBounds()))
-    local entry, exit = points and points[1], points and points[#points]
-    local ti1 = entry and geo.distanceToPoint(x1, y1, entry.x, entry.y) / max(length, 1e-9) or 0
-    local ti2 = exit and geo.distanceToPoint(x1, y1, exit.x, exit.y) / max(length, 1e-9) or 1
-    if ti1 > ti2 then ti1, ti2 = ti2, ti1; entry, exit = exit, entry end
-    info[#info + 1] = {sprite = s, entryPoint = entry, exitPoint = exit, ti1 = ti1, ti2 = ti2}
+    local bx, by = s:getBounds()
+    local cx, cy, cw, ch = s:getCollideRect()
+    local rx, ry = bx + cx, by + cy
+    -- Liang-Barsky: the part of the segment inside the rect.
+    local t0, t1 = 0, 1
+    local ok = true
+    for _, edge in ipairs({{-dx, x1 - rx}, {dx, rx + cw - x1}, {-dy, y1 - ry}, {dy, ry + ch - y1}}) do
+      local p, q = edge[1], edge[2]
+      if p == 0 then
+        if q < 0 then ok = false end
+      else
+        local t = q / p
+        if p < 0 then t0 = max(t0, t) else t1 = min(t1, t) end
+      end
+    end
+    if ok and t0 <= t1 then
+      info[#info + 1] = {
+        sprite = s, ti1 = t0, ti2 = t1,
+        entryPoint = geo.point.new(x1 + dx * t0, y1 + dy * t0),
+        exitPoint = geo.point.new(x1 + dx * t1, y1 + dy * t1),
+      }
+    end
   end
   table.sort(info, function(a, b) return a.ti1 < b.ti1 end)
   return info, #info
@@ -1224,6 +1251,17 @@ do
       methods.setVolume = methods.setVolume or noop
       methods.getVolume = methods.getVolume or one
       methods.setRateModulator = methods.setRateModulator or noop
+      -- playAt(when, volume, rightVolume, rate): played now (no audio
+      -- clock to schedule against).
+      local play = methods.play
+      if play and name ~= "q2.sound.fileplayer" then
+        methods.playAt = function(self, when, volume, right, rate)
+          if volume and methods.setVolume and name == "q2.sound.sampleplayer" then
+            self:setVolume(volume, right)
+          end
+          return play(self, 1, rate)
+        end
+      end
       mt.__index = function(_, key)
         local v = methods[key]
         if v ~= nil then return v end
@@ -1456,7 +1494,37 @@ end
 -- Images.
 do
   local image = gfx.image
-  image.sample = image.sample or image.getPixel
+  local getPixel = image.sample or image.getPixel
+  function image:sample(x, y) return getPixel(self, floor(x), floor(y)) end
+  -- Paths as written in the source (with .png, or an imagetable's
+  -- -table-W-H suffix) name what pdc compiled.
+  local function variants(path)
+    local list = {path}
+    local base = path:gsub("%.png$", ""):gsub("%.gif$", "")
+    if base ~= path then list[#list + 1] = base end
+    local untabled = base:gsub("%-table%-%d+%-%d+$", "")
+    if untabled ~= base then list[#list + 1] = untabled end
+    return list
+  end
+  local newImage = image.new
+  function image.new(a, ...)
+    if type(a) ~= "string" then return newImage(a, ...) end
+    for _, path in ipairs(variants(a)) do
+      local img, err = newImage(path, ...)
+      if img then return img, err end
+    end
+    return nil, "could not load " .. a
+  end
+  local imagetable = gfx.imagetable
+  local newTable = imagetable.new
+  function imagetable.new(a, ...)
+    if type(a) ~= "string" then return newTable(a, ...) end
+    for _, path in ipairs(variants(a)) do
+      local t, err = newTable(path, ...)
+      if t then return t, err end
+    end
+    return nil, "could not load " .. a
+  end
   function image:drawCentered(x, y, flip)
     local w, h = self:getSize()
     self:draw(x - w / 2, y - h / 2, flip)
@@ -1634,24 +1702,50 @@ do
     if menu then return menu end
     menu = getSystemMenu()
     local items = {}
-    local function wrap(add)
+    -- kind: "plain", "check" (value true/false) or "options" (a list).
+    local function wrap(add, kind)
       return function(self, title, a, b, c)
-        local item = add(self, title, a, b, c) or {}
-        if type(item) == "table" then
-          local value = (type(a) == "table" and (b or a[1])) or a
-          item.getTitle = item.getTitle or function() return title end
-          item.setTitle = item.setTitle or function(_, t) title = t end
-          item.getValue = item.getValue or function() return value end
-          item.setValue = item.setValue or function(_, v) value = v end
-          item.setCallback = item.setCallback or noop
+        local item = add(self, title, a, b, c)
+        if type(item) ~= "table" then item = {} end
+        local options, value, callback
+        if kind == "plain" then callback = a
+        elseif kind == "check" then value, callback = a and true or false, b
+        else options, value, callback = a or {}, b or (a and a[1]), c end
+        item.getTitle = function() return title end
+        item.setTitle = function(_, t) title = t end
+        item.getValue = function() return value end
+        item.setValue = function(_, v) value = v end
+        item.setCallback = function(_, f) callback = f end
+        item._choose = function()
+          if kind == "check" then value = not value
+          elseif kind == "options" and #options > 0 then
+            local at = table.indexOfElement(options, value) or 0
+            value = options[at % #options + 1]
+          end
+          if callback then
+            if kind == "plain" then callback() else callback(value) end
+          end
+        end
+        item._label = function()
+          if kind == "check" then return title .. (value and ": ON" or ": OFF") end
+          if kind == "options" then return title .. ": " .. tostring(value) end
+          return title
         end
         items[#items + 1] = item
         return item
       end
     end
-    menu.addMenuItem = wrap(menu.addMenuItem)
-    menu.addCheckmarkMenuItem = wrap(menu.addCheckmarkMenuItem)
-    menu.addOptionsMenuItem = wrap(menu.addOptionsMenuItem)
+    function pd._q2menuLabels()
+      local labels = {}
+      for i = 1, math.min(3, #items) do labels[i] = items[i]._label() end
+      return labels
+    end
+    function pd._q2menuSelect(i)
+      if items[i] then items[i]._choose() end
+    end
+    menu.addMenuItem = wrap(menu.addMenuItem, "plain")
+    menu.addCheckmarkMenuItem = wrap(menu.addCheckmarkMenuItem, "check")
+    menu.addOptionsMenuItem = wrap(menu.addOptionsMenuItem, "options")
     menu.getMenuItems = function() return items end
     local removeAll = menu.removeAllMenuItems
     menu.removeAllMenuItems = function(...) items = {}; return removeAll(...) end

@@ -85,10 +85,10 @@ def source_context(detail, roots):
             source = root / path
             if source.is_file():
                 text = source.read_text(errors="replace").splitlines()
-                for i in range(max(0, number - 3), min(len(text), number + 1)):
+                for i in range(max(0, number - 8), min(len(text), number + 2)):
                     lines.append("  %s:%d: %s" % (path, i + 1, text[i].rstrip()))
                 break
-        if len(lines) > 24:
+        if len(lines) > 40:
             break
     return "\n".join(dict.fromkeys(lines))
 

@@ -1017,7 +1017,31 @@ static int push_context(lua_State *lua, int full)
 }
 
 static int lua_push_context(lua_State *lua) { return push_context(lua, 1); }
-static int lua_lock_focus(lua_State *lua) { return push_context(lua, 0); }
+static int pop_context(lua_State *lua);
+
+/* lockFocus(image) is not a stack: a second lockFocus moves the focus to
+ * the new image, and unlockFocus goes back to where drawing was before
+ * the first (DrumMachine locks its grid image again before unlocking). */
+static int lua_lock_focus(lua_State *lua)
+{
+    if (gfx.stack_top > 0 && gfx.stack[gfx.stack_top - 1].full == 2) {
+        Image *image = image_check(lua, 1);
+        if (gfx.focus_ref != LUA_NOREF)
+            luaL_unref(lua, LUA_REGISTRYINDEX, gfx.focus_ref);
+        gfx_focus_image(lua, image, 1);
+        return 0;
+    }
+    push_context(lua, 0);
+    gfx.stack[gfx.stack_top - 1].full = 2;
+    return 0;
+}
+
+static int lua_unlock_focus(lua_State *lua)
+{
+    if (gfx.stack_top > 0 && gfx.stack[gfx.stack_top - 1].full == 2)
+        return pop_context(lua);
+    return 0;
+}
 
 static int pop_context(lua_State *lua)
 {
@@ -1263,6 +1287,20 @@ static int helper_wait(lua_State *lua)
     return 0;
 }
 
+/* A userdata holding a table (its user value), with the given
+ * metatable: src/compat.lua's geometry objects. */
+static int helper_box(lua_State *lua)
+{
+    luaL_checktype(lua, 1, LUA_TTABLE);
+    luaL_checktype(lua, 2, LUA_TTABLE);
+    lua_newuserdatauv(lua, 0, 1);
+    lua_pushvalue(lua, 2);
+    lua_setiuservalue(lua, -2, 1);
+    lua_pushvalue(lua, 1);
+    lua_setmetatable(lua, -2);
+    return 1;
+}
+
 static int helper_exit(lua_State *lua)
 {
     (void)lua;
@@ -1304,7 +1342,7 @@ void card_lua_init(lua_State *lua)
         {"getImageDrawMode", get_image_draw_mode},
         {"setDrawOffset", set_draw_offset}, {"getDrawOffset", get_draw_offset},
         {"pushContext", lua_push_context}, {"popContext", pop_context},
-        {"lockFocus", lua_lock_focus}, {"unlockFocus", pop_context},
+        {"lockFocus", lua_lock_focus}, {"unlockFocus", lua_unlock_focus},
         {"setStencilImage", set_stencil_image}, {"clearStencil", clear_stencil},
         {"drawText", draw_text_stub}, {"drawTextInRect", draw_text_stub},
         {"getTextSize", get_text_size},
@@ -1393,7 +1431,7 @@ void card_lua_init(lua_State *lua)
         {"pressed", helper_pressed}, {"released", helper_released},
         {"takeCrank", get_crank_change}, {"clock", helper_clock},
         {"unixTime", helper_unix_time}, {"zoneOffset", helper_zone_offset}, {"wait", helper_wait},
-        {"exitToLauncher", helper_exit},
+        {"exitToLauncher", helper_exit}, {"box", helper_box},
         {NULL, NULL}
     };
     if (luaL_loadbuffer(lua, compat_lua, sizeof compat_lua - 1, "=q2-compat") == LUA_OK) {
@@ -2033,6 +2071,42 @@ static void playdate_callback(lua_State *lua, const char *name)
     lua_pop(lua, 1);
 }
 
+/* A Lua game's System-menu items (src/compat.lua keeps them): their
+ * labels, at most three, and choosing one. */
+static int lua_menu_labels(lua_State *lua, char labels[3][32])
+{
+    int count = 0;
+    lua_getglobal(lua, "playdate");
+    lua_getfield(lua, -1, "_q2menuLabels");
+    if (lua_isfunction(lua, -1) && lua_pcall(lua, 0, 1, 0) == LUA_OK && lua_istable(lua, -1)) {
+        for (int i = 1; i <= 3; i++) {
+            lua_rawgeti(lua, -1, i);
+            const char *label = lua_tostring(lua, -1);
+            if (label)
+                snprintf(labels[count++], 32, "%s", label);
+            lua_pop(lua, 1);
+        }
+    }
+    lua_pop(lua, 2);
+    return count;
+}
+
+static void lua_menu_select(lua_State *lua, int index)
+{
+    lua_getglobal(lua, "playdate");
+    lua_getfield(lua, -1, "_q2menuSelect");
+    if (lua_isfunction(lua, -1)) {
+        lua_pushinteger(lua, index + 1);
+        if (lua_pcall(lua, 1, 0, 0) != LUA_OK) {
+            fprintf(stderr, "q2-playdate menu item: %s\n", lua_tostring(lua, -1));
+            lua_pop(lua, 1);
+        }
+    } else {
+        lua_pop(lua, 1);
+    }
+    lua_pop(lua, 1);
+}
+
 static int update_game(lua_State *lua)
 {
     lua_getglobal(lua, "playdate");
@@ -2140,6 +2214,8 @@ static int run_library(int fd, Display *display)
             int items = menu && native_game_running() ? native_game_menu_count() : 0;
             for (int i = 0; i < items && i < 3; i++)
                 native_game_menu_label(i, labels[i], sizeof labels[i]);
+            if (menu && lua && !native_game_running())
+                items = lua_menu_labels(lua, labels);
             picker_set_game_menu(labels, items);
             picker_draw(&picker, menu_frame, error, menu);
             display_frame(display, menu_frame, 0);
@@ -2256,11 +2332,18 @@ static int run_library(int fd, Display *display)
                 touch_start = -1;
                 int logical_y = (y - GAME_TOP) * 5 / 4;
                 int game_items = native_game_running() ? native_game_menu_count() : 0;
+                char unused[3][32];
+                if (!game_items && lua && menu)
+                    game_items = lua_menu_labels(lua, unused);
                 if (menu && game_items && x * 5 / 4 >= 210 && logical_y >= 64 && logical_y < 64 + 40 * game_items) {
                     /* A game's own System-menu item: run it and resume. */
                     menu = 0;
                     native_game_pause(0);
-                    native_game_menu_select((logical_y - 64) / 40);
+                    if (native_game_running())
+                        native_game_menu_select((logical_y - 64) / 40);
+                    else
+                        lua_menu_select(lua, (logical_y - 64) / 40);
+                    playdate_callback(lua, "gameWillResume");
                 } else if (menu) {
                     if (logical_y >= 64 && logical_y < 100) {
                         menu = 0;

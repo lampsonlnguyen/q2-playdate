@@ -618,10 +618,15 @@ static int epoch_from_time(lua_State *lua)
     return 1;
 }
 
+/* Seconds and milliseconds since 2000-01-01 (games seed math.random with
+ * both). */
 static int seconds_since_epoch(lua_State *lua)
 {
-    lua_pushinteger(lua, (lua_Integer)(time(NULL) - 946684800));
-    return 1;
+    struct timespec now;
+    clock_gettime(CLOCK_REALTIME, &now);
+    lua_pushinteger(lua, (lua_Integer)(now.tv_sec - 946684800));
+    lua_pushinteger(lua, (lua_Integer)(now.tv_nsec / 1000000));
+    return 2;
 }
 
 static int get_elapsed_time(lua_State *lua)
