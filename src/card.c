@@ -13,6 +13,7 @@
 #include "video.h"
 #include "runtime.h"
 #include "launch_anim.h"
+#include "library.h"
 #include "compat_lua.h"
 #include "lauxlib.h"
 
@@ -1767,87 +1768,13 @@ static LaunchAnim *launch_animation(void)
     return anim;
 }
 
-/* A bundle's name and launcher folder from its pdxinfo; the name falls
- * back to the folder's, less ".pdx". */
 static void bundle_details(const char *bundle, char *name, size_t name_size,
                            char *images, size_t images_size)
 {
-    const char *base = strrchr(bundle, '/');
-    snprintf(name, name_size, "%s", base ? base + 1 : bundle);
-    size_t length = strlen(name);
-    if (length > 4 && strcasecmp(name + length - 4, ".pdx") == 0)
-        name[length - 4] = '\0';
-    images[0] = '\0';
-    char path[600];
-    snprintf(path, sizeof path, "%s/pdxinfo", bundle);
-    FILE *info = fopen(path, "r");
-    if (!info)
-        return;
-    char line[256];
-    while (fgets(line, sizeof line, info)) {
-        line[strcspn(line, "\r\n")] = '\0';
-        if (strncmp(line, "name=", 5) == 0 && line[5])
-            snprintf(name, name_size, "%s", line + 5);
-        else if (strncmp(line, "imagePath=", 10) == 0 && line[10] && !strstr(line, ".."))
-            snprintf(images, images_size, "%s", line + 10);
-    }
-    fclose(info);
+    library_bundle_details(bundle, name, name_size, NULL, 0, images, images_size);
 }
-
-/* Text in the system font into a byte map, 1 where there is ink; NULL if
- * empty. */
-static uint8_t *text_map(const char *text, int *width, int *height)
-{
-    FontData font = {system_font, system_font_size, 2, 0};
-    int h = 0, w = font_data_text(&font, text, 0, 0, NULL, 0, 0, 0, 0, 0, -1, -1, &h);
-    if (w <= 0 || h <= 0 || w > 4000 || h > 400)
-        return NULL;
-    uint8_t *bits = malloc((size_t)w * h);
-    if (!bits)
-        return NULL;
-    memset(bits, 1, (size_t)w * h);
-    DrawTarget target = {.bits = bits, .width = w, .height = h, .stride = w};
-    font_data_text(&font, text, 0, 0, &target, 0, 0, 0, 0, 0, w, h, &h);
-    for (int i = 0; i < w * h; i++)
-        bits[i] = bits[i] == 0;
-    *width = w;
-    *height = h;
-    return bits;
-}
-
-/* Shrink an ink map (1 = ink) to fit width x height, centred, as ink
- * levels 0..255; never enlarged past `most` times. */
-static void fit_map(const uint8_t *src, int sw, int sh, uint8_t *out, int width, int height, int most)
-{
-    memset(out, 0, (size_t)width * height);
-    int fw = width, fh = sh * width / sw;
-    if (fh > height) {
-        fh = height;
-        fw = sw * height / sh;
-    }
-    if (fw > sw * most || fh > sh * most) {
-        fw = sw * most;
-        fh = sh * most;
-    }
-    if (fw < 1 || fh < 1)
-        return;
-    int ox = (width - fw) / 2, oy = (height - fh) / 2;
-    for (int y = 0; y < fh; y++) {
-        int y0 = y * sh / fh, y1 = (y + 1) * sh / fh;
-        if (y1 <= y0)
-            y1 = y0 + 1;
-        for (int x = 0; x < fw; x++) {
-            int x0 = x * sw / fw, x1 = (x + 1) * sw / fw;
-            if (x1 <= x0)
-                x1 = x0 + 1;
-            int ink = 0;
-            for (int yy = y0; yy < y1; yy++)
-                for (int xx = x0; xx < x1; xx++)
-                    ink += src[yy * sw + xx];
-            out[(oy + y) * width + ox + x] = (uint8_t)(ink * 255 / ((x1 - x0) * (y1 - y0)));
-        }
-    }
-}
+#define text_map library_text_map
+#define fit_map library_fit_map
 
 /* What the console's display shows for a game: its launcher card, or its
  * name. Width x height ink levels, malloc'd; NULL without a display. */
@@ -2030,8 +1957,7 @@ static void launch_present(LaunchShow *show, Blend *blend, int ms)
  * animation, and its display then shows the game's card, with the game's
  * name below. Any key or tap skips to the end. 0: open the game, -1: the
  * input socket failed. */
-static int play_launch(int fd, LaunchShow *show,
-                       uint8_t library[SOURCE_HEIGHT][SOURCE_WIDTH], const char *bundle)
+static int play_launch(int fd, LaunchShow *show, const uint32_t *library, const char *bundle)
 {
     LaunchAnim *anim = launch_animation();
     int count = launch_anim_frames(anim);
@@ -2046,9 +1972,7 @@ static int play_launch(int fd, LaunchShow *show,
     bundle_details(bundle, name, sizeof name, images, sizeof images);
     draw_launch_name(stage, name, theme.title);
     uint8_t *card = launch_card(anim, bundle, name, images);
-    for (int y = 0; y < LAUNCH_VIEW_H; y++)
-        for (int x = 0; x < LAUNCH_VIEW_W; x++)
-            before[y * LAUNCH_VIEW_W + x] = screen_color(library, x, y, 0);
+    memcpy(before, library, sizeof before);
 
     int result = 0, pressed = 0;
     Blend blend = {before, shown, 0};
@@ -2094,13 +2018,70 @@ int card_launch_preview(const char *bundle, const char *outdir, const char *anim
     launch_file = anim;
     if (!launch_animation())
         return 1;
-    static uint8_t library[SOURCE_HEIGHT][SOURCE_WIDTH];
+    static uint32_t library[VIEW_W * VIEW_H];
     static Picker picker;
     picker.count = 1;
-    snprintf(picker.games[0], sizeof picker.games[0], "%s", "CRANK DEMO");
-    picker_draw(&picker, library, "", 0);
+    snprintf(picker.games[0], sizeof picker.games[0], "%s", bundle);
+    LibraryState state = {0};
+    library_draw(library, &picker, &state);
     LaunchShow show = {.outdir = outdir};
     return play_launch(-1, &show, library, bundle) != 0 || show.count == 0;
+}
+
+static void write_view(const char *path, const uint32_t *view)
+{
+    FILE *out = fopen(path, "wb");
+    if (!out)
+        return;
+    fprintf(out, "P6\n%d %d\n255\n", VIEW_W, VIEW_H);
+    for (int i = 0; i < VIEW_W * VIEW_H; i++) {
+        fputc((int)(view[i] >> 16 & 255), out);
+        fputc((int)(view[i] >> 8 & 255), out);
+        fputc((int)(view[i] & 255), out);
+    }
+    fclose(out);
+}
+
+/* Headless: the library, pause menu and error screen as PPM files in
+ * outdir (q2-playdate --library-preview outdir selected game.pdx...). */
+int card_library_preview(const char *outdir, int selected, int count, char **bundles)
+{
+    static uint32_t view[VIEW_W * VIEW_H];
+    static Picker picker;
+    char path[600];
+    for (int i = 0; i < count && i < 64; i++)
+        snprintf(picker.games[picker.count++], sizeof picker.games[0], "%s", bundles[i]);
+    if (!picker.count)
+        return 1;
+    picker.selected = selected >= 0 && (size_t)selected < picker.count ? (size_t)selected : 0;
+    LibraryState state = {.pos = (double)picker.selected};
+    library_draw(view, &picker, &state);
+    snprintf(path, sizeof path, "%s/library.ppm", outdir);
+    write_view(path, view);
+    /* mid-scroll, halfway to the next game */
+    if (picker.selected + 1 < picker.count) {
+        state.pos = picker.selected + 0.5;
+        library_draw(view, &picker, &state);
+        snprintf(path, sizeof path, "%s/library-scroll.ppm", outdir);
+        write_view(path, view);
+    }
+    char items[3][32] = {"Restart Level", "Sound: On"};
+    LibraryState menu = {.menu_row = 1};
+    library_draw_menu(view, &menu, "Crankin's Time Travel Adventure", items, 2);
+    snprintf(path, sizeof path, "%s/menu.ppm", outdir);
+    write_view(path, view);
+    library_draw_error(view, "main.lua:251: bad argument #1 to 'open' (string expected, got "
+                       "q2.playdate.file)\nstack traceback:\n\t[C]: in function 'open'\n"
+                       "\tjson.lua:251: in function 'decodeFile'\n\tmain.lua:40: in main chunk",
+                       Q2_BUILD_ID);
+    snprintf(path, sizeof path, "%s/error.ppm", outdir);
+    write_view(path, view);
+    return 0;
+}
+
+static uint32_t view_color(void *context, int x, int y)
+{
+    return ((const uint32_t *)context)[y * VIEW_W + x];
 }
 
 static void present_browser(void *context, uint8_t picture[PICKER_HEIGHT][PICKER_WIDTH])
@@ -2213,9 +2194,26 @@ static int update_game(lua_State *lua)
     return 0;
 }
 
+/* The running game's System-menu items: a C game's, else a Lua game's. */
+static int game_menu_items(lua_State *lua, char labels[3][32])
+{
+    int items = native_game_running() ? native_game_menu_count() : 0;
+    if (items > 3)
+        items = 3;
+    for (int i = 0; i < items; i++)
+        native_game_menu_label(i, labels[i], 32);
+    if (lua && !native_game_running())
+        items = lua_menu_labels(lua, labels);
+    return items;
+}
+
 static int run_library(int fd, Display *display)
 {
-    static uint8_t menu_frame[SOURCE_HEIGHT][SOURCE_WIDTH];
+    static uint32_t view[VIEW_W * VIEW_H];
+    LibraryState shelf = {0};
+    char game_name[128] = "";
+    int shown = 0, pick_row = -1;
+    unsigned long drawn = 0;
     Picker picker = {0};
     picker_scan(&picker);
     char error[256] = "";
@@ -2280,14 +2278,26 @@ static int run_library(int fd, Display *display)
         int playing = lua || native_game_running();
         if (!playing || menu) {
             char labels[3][32];
-            int items = menu && native_game_running() ? native_game_menu_count() : 0;
-            for (int i = 0; i < items && i < 3; i++)
-                native_game_menu_label(i, labels[i], sizeof labels[i]);
-            if (menu && lua && !native_game_running())
-                items = lua_menu_labels(lua, labels);
-            picker_set_game_menu(labels, items);
-            picker_draw(&picker, menu_frame, error, menu);
-            display_frame(display, menu_frame, 0);
+            int items = menu ? game_menu_items(lua, labels) : 0;
+            int moving = !menu && !error[0] && library_animate(&shelf, &picker);
+            /* Repaint only when something on screen changed: a full
+             * frame is ~120k pixels through the portrait rotation. */
+            unsigned long state = picker.selected * 131u + (unsigned)menu * 7u +
+                                  (unsigned)shelf.menu_row * 17u + (unsigned)items * 3u +
+                                  (unsigned)error[0] * 1009u + strlen(error) * 31u;
+            if (!shown || moving || state != drawn) {
+                if (error[0])
+                    library_draw_error(view, error, Q2_BUILD_ID);
+                else if (menu)
+                    library_draw_menu(view, &shelf, game_name, labels, items);
+                else
+                    library_draw(view, &picker, &shelf);
+                display_paint(display, view_color, view);
+                drawn = state;
+                shown = 1;
+            }
+        } else {
+            shown = 0;
         }
 
         int launch = 0, library = 0, quit = 0, get_games = 0;
@@ -2329,6 +2339,19 @@ static int run_library(int fd, Display *display)
                 if (playing && !menu) {
                     crank_change -= value * 1.8;
                     crank_frame -= value * 1.8;
+                } else if (menu) {
+                    char unused[3][32];
+                    int rows = library_menu_rows(game_menu_items(lua, unused));
+                    wheel -= value;
+                    while (wheel >= 26 || wheel <= -26) {
+                        int direction = wheel > 0 ? 1 : -1;
+                        shelf.menu_row += direction;
+                        if (shelf.menu_row < 0)
+                            shelf.menu_row = 0;
+                        if (shelf.menu_row >= rows)
+                            shelf.menu_row = rows - 1;
+                        wheel -= direction * 26;
+                    }
                 } else if (!playing && !error[0]) {
                     wheel -= value;
                     while (wheel >= 26 || wheel <= -26) {
@@ -2358,13 +2381,20 @@ static int run_library(int fd, Display *display)
                     if (value == BACK_KEY || value == CENTRE_KEY)
                         error[0] = '\0';
                 } else if (type == 'u' && menu) {
-                    if (value == BACK_KEY) {
-                        menu = 0;
-                        native_game_pause(0);
-                        playdate_callback(lua, "gameWillResume");
-                    }
+                    unsigned bit = key_mask(value);
+                    if (value == BACK_KEY)
+                        pick_row = 0;
                     if (value == CENTRE_KEY)
-                        library = 1;
+                        pick_row = shelf.menu_row;
+                    if (bit == LEFT || bit == RIGHT) {
+                        char unused[3][32];
+                        int rows = library_menu_rows(game_menu_items(lua, unused));
+                        shelf.menu_row += bit == LEFT ? -1 : 1;
+                        if (shelf.menu_row < 0)
+                            shelf.menu_row = 0;
+                        if (shelf.menu_row >= rows)
+                            shelf.menu_row = rows - 1;
+                    }
                 } else if (type == 'u') {
                     unsigned bit = key_mask(value);
                     if (value == BACK_KEY)
@@ -2388,6 +2418,7 @@ static int run_library(int fd, Display *display)
                 set_buttons(&touch, type != 'u' && x >= B_X - 10 && x < B_X + 22 && y >= B_Y - 10 && y < B_Y + 30 ? B : 0);
                 if (type == 'u' && x >= MENU_X - 10 && x < MENU_X + 54 && y >= MENU_Y - 10 && y < MENU_Y + 34) {
                     menu = 1;
+                    shelf.menu_row = 0;
                     runtime_silence();
                     native_game_pause(1);
                     physical = touch = pressed = released = 0;
@@ -2395,46 +2426,48 @@ static int run_library(int fd, Display *display)
                     playdate_callback(lua, "gameWillPause");
                 }
             } else if (type == 'd') {
-                touch_start = x >= 0 && x < GAME_WIDTH ? x : -1;
+                touch_start = value;
             } else if (type == 'u' && touch_start >= 0) {
-                int dx = x - touch_start;
+                /* The library and menu are laid out in view coordinates. */
+                int dx = value - touch_start;
                 touch_start = -1;
-                int logical_y = (y - GAME_TOP) * 5 / 4;
-                int game_items = native_game_running() ? native_game_menu_count() : 0;
-                char unused[3][32];
-                if (!game_items && lua && menu)
-                    game_items = lua_menu_labels(lua, unused);
-                if (menu && game_items && x * 5 / 4 >= 210 && logical_y >= 64 && logical_y < 64 + 40 * game_items) {
-                    /* A game's own System-menu item: run it and resume. */
-                    menu = 0;
-                    native_game_pause(0);
-                    if (native_game_running())
-                        native_game_menu_select((logical_y - 64) / 40);
-                    else
-                        lua_menu_select(lua, (logical_y - 64) / 40);
-                    playdate_callback(lua, "gameWillResume");
+                if (error[0]) {
+                    error[0] = '\0';
                 } else if (menu) {
-                    if (logical_y >= 64 && logical_y < 100) {
-                        menu = 0;
-                        native_game_pause(0);
-                        playdate_callback(lua, "gameWillResume");
-                    }
-                    else if (logical_y >= 100 && logical_y < 140)
-                        library = 1;
-                    else if (logical_y >= 140 && logical_y < 180)
-                        quit = 1;
-                } else if (!error[0] && (dx < -30 || dx > 30)) {
+                    char unused[3][32];
+                    int row = library_hit_menu(value, axis, library_menu_rows(game_menu_items(lua, unused)));
+                    if (row >= 0)
+                        pick_row = row;
+                } else if (dx < -30 || dx > 30) {
                     move_selection(&picker, dx < 0 ? 1 : -1);
-                } else if (!error[0] && logical_y >= 205 && logical_y < 240 && x < 145) {
+                } else if (axis < LIB_BAR_H && value >= LIB_GET_X - 6) {
                     get_games = 1;
-                } else if (!error[0] && logical_y >= 42 && logical_y < 170) {
-                    if (x >= 107 && x < 214)
+                } else {
+                    int card = library_hit_card(value, axis);
+                    if (card == 0)
                         launch = 1;
-                    else
-                        move_selection(&picker, x < 107 ? -1 : 1);
+                    else if (card != LIB_MISS)
+                        move_selection(&picker, card);
                 }
             }
-        } while (now_ms() < start + budget && !launch && !library && !quit && !get_games);
+        } while (now_ms() < start + budget && !launch && !library && !quit && !get_games && pick_row < 0);
+        if (pick_row >= 0 && menu) {
+            /* Resume, Game Library, Exit to Q2 Pod, or a game's own item. */
+            if (pick_row == 1) {
+                library = 1;
+            } else if (pick_row == 2) {
+                quit = 1;
+            } else {
+                menu = 0;
+                native_game_pause(0);
+                if (pick_row >= 3 && native_game_running())
+                    native_game_menu_select(pick_row - 3);
+                else if (pick_row >= 3 && lua)
+                    lua_menu_select(lua, pick_row - 3);
+                playdate_callback(lua, "gameWillResume");
+            }
+        }
+        pick_row = -1;
         if (exit_requested && lua) {
             exit_requested = 0;
             library = 1;
@@ -2453,8 +2486,11 @@ static int run_library(int fd, Display *display)
         if (get_games) {
             itch_browse(fd, present_browser, display);
             picker_scan(&picker);
+            library_forget();
             if (picker.selected >= picker.count)
                 picker.selected = picker.count - 1;
+            shelf.pos = (double)picker.selected;
+            shown = 0;
             wheel = 0;
             back_since = -1;
         }
@@ -2462,7 +2498,8 @@ static int run_library(int fd, Display *display)
             char path[512];
             picker_path(&picker, path, sizeof path);
             LaunchShow show = {.display = display};
-            if (play_launch(fd, &show, menu_frame, path) < 0) {
+            library_bundle_details(path, game_name, sizeof game_name, NULL, 0, NULL, 0);
+            if (play_launch(fd, &show, view, path) < 0) {
                 result = 1;
                 break;
             }

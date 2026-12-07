@@ -649,6 +649,8 @@ int main(int argc, char **argv)
     }
     if ((argc == 4 || argc == 5) && strcmp(argv[1], "--launch-preview") == 0)
         return card_launch_preview(argv[2], argv[3], argc == 5 ? argv[4] : NULL);
+    if (argc >= 5 && strcmp(argv[1], "--library-preview") == 0)
+        return card_library_preview(argv[2], atoi(argv[3]), argc - 4, argv + 4);
     if (argc != 2) {
         fprintf(stderr, "usage: %s path/to/game.pdx\n", argv[0]);
         return EXIT_FAILURE;

@@ -8,7 +8,7 @@ A Playdate player for the Shanling Q2 running Q2 Pod. It runs unpacked, unencryp
 
 ## Install
 
-Download `q2-playdate-card.zip` from the latest successful **Build Q2 Playdate** run (or a release) and extract it to the microSD root, keeping the hidden `.playdate` folder. In Q2 Pod, open **Library → Games → Q2 Playdate**. Copy unpacked games to `.emuhub/ROMs/playdate/<title>.pdx/` and reopen the app to refresh the library. The built-in Crank Demo is always the first card. On first card launch, legacy game bundles and save trees are copied into the shared library and persistent data folder without replacing existing files. Keep the original files until the migration is verified. Free itch.io downloads use `.emuhub/ROMs/playdate/` too. The single-screen picker supports up to 63 user bundles.
+Download `q2-playdate-card.zip` from the latest successful **Build Q2 Playdate** run (or a release) and extract it to the microSD root, keeping the hidden `.playdate` folder. In Q2 Pod, open **Library → Games → Q2 Playdate**. Copy unpacked games to `.emuhub/ROMs/playdate/<title>.pdx/` and reopen the app to refresh the library. The built-in Crank Demo is always the first card. On first card launch, legacy game bundles and save trees are copied into the shared library and persistent data folder without replacing existing files. Keep the original files until the migration is verified. Free itch.io downloads use `.emuhub/ROMs/playdate/` too. The library holds up to 63 user bundles.
 
 If the app does not start or a game fails, read `.emuhub/q2-playdate/last-error.txt` on the card: start-up failures (framebuffer, input socket, user id) and game errors are written there. `.emuhub/q2-playdate/last-run.txt` records frame timing and peak memory.
 
@@ -18,10 +18,12 @@ If the app does not start or a game fails, read `.emuhub/q2-playdate/last-error.
 | Previous / Next | Browse covers | Left / Right |
 | Return / Play-Pause | Exit / Get Games | Up / Down |
 | Centre | Open selected game | A |
-| Touch | Swipe, tap side covers, or tap the centre cover to play | B or menu |
+| Touch | Swipe, tap side covers, tap the centre cover to play, or tap Get Games | B or menu |
 | Hold Return | Exit | Exit |
 
-The in-game menu offers Resume, Game Library, and Exit to Q2 Pod; C games get the pause and resume events. The 400 × 240 game picture scales to 320 × 192 with centred bilinear smoothing and is drawn 90° clockwise on the 320 × 375 panel, as q2-pico8 does.
+The library is drawn in colour in the Q2 Pod theme (Light Mode too), like the N64 and PS1 players: a Cover Flow of each game's launcher card on a Playdate-screen frame (silver paper, dark ink, a bezel ringed in the theme's accent when selected), side covers smaller and faded, sliding as you browse, with the game's name and author from `pdxinfo` below, position dots, and the controls along the bottom. A game without a launcher card shows its name on the screen instead.
+
+The in-game menu (tap the menu icon) is a themed panel over the same background: Resume, Game Library, Exit to Q2 Pod, then up to three of the game's own System-menu items. Choose with the wheel or Previous/Next and press **Centre**, or tap a row; **Return** resumes. C games get the pause and resume events. A game error opens a themed panel with the message and the build; **Centre**, **Return** or a tap dismisses it. The 400 × 240 game picture scales to 320 × 192 with centred bilinear smoothing and is drawn 90° clockwise on the 320 × 375 panel, as q2-pico8 does.
 
 ## Launch animation
 
@@ -37,7 +39,7 @@ python3 tools/launch_anim.py my-console.gif launch.q2la --screen X,Y,W,H --title
 
 `--screen` is the console's display in the GIF in pixels, and `--title-from` the first frame on which the game's card replaces what the GIF shows (leave both out to play the GIF as it is). The tool needs Pillow and NumPy. An empty file named `.emuhub/q2-playdate/launch-off` turns the animation off.
 
-`q2-playdate --launch-preview Game.pdx outdir [launch.q2la]` writes the animation for a game as PPM files, named with how long each stays up (`Q2_POPUP` sets the theme).
+`q2-playdate --launch-preview Game.pdx outdir [launch.q2la]` writes the animation for a game as PPM files, named with how long each stays up (`Q2_POPUP` sets the theme). `q2-playdate --library-preview outdir N Game.pdx...` writes the library (with game N selected, and mid-slide), the pause menu and the error screen.
 
 ## Lua games
 
