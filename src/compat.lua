@@ -96,6 +96,7 @@ function pd._q2input(down, pressed, released, crank)
     end
   end
   current = down
+  if pd.sound._q2sequences then pd.sound._q2sequences() end
   if crank ~= 0 then
     crankAngle = (crankAngle + crank) % 360
   end
@@ -1385,14 +1386,16 @@ sound.kLFOSquare, sound.kLFOTriangle, sound.kLFOSine = 0, 1, 2
 sound.kLFOSampleAndHold, sound.kLFOSawtoothUp, sound.kLFOSawtoothDown = 3, 4, 5
 
 local noteNames = {C = 0, D = 2, E = 4, F = 5, G = 7, A = 9, B = 11}
+local function midiToHz(note) return 440 * 2 ^ ((note - 69) / 12) end
+-- playNote takes a frequency in Hz or a note name ("C4"); MIDI notes go
+-- through playMIDINote.
 local function frequencyOf(note)
   if type(note) == "string" then
     local letter, accidental, octave = note:match("^([A-Ga-g])([#b]?)(%-?%d+)$")
     if not letter then return 440 end
     local n = noteNames[letter:upper()] + (accidental == "#" and 1 or accidental == "b" and -1 or 0)
-    note = (tonumber(octave) + 1) * 12 + n
+    return midiToHz((tonumber(octave) + 1) * 12 + n)
   end
-  if note < 128 then return 440 * 2 ^ ((note - 69) / 12) end
   return note
 end
 
@@ -1409,6 +1412,7 @@ function synthClass:playNote(pitch, volume, length, when)
   return true
 end
 function synthClass:playMIDINote(note, volume, length, when)
+  if type(note) == "number" then note = midiToHz(note) end
   return self:playNote(note, volume, length, when)
 end
 function synthClass:noteOn(pitch, volume) return self:playNote(pitch, volume, nil) end
@@ -1445,7 +1449,7 @@ function sound.synth.new(waveform, sample)
 end
 
 -- Silent signal sources and effects.
-local silentNames = {"instrument", "sequence", "track", "lfo", "envelope", "controlsignal",
+local silentNames = {"lfo", "envelope", "controlsignal",
                      "bitcrusher", "ringmod", "onepolefilter", "twopolefilter", "overdrive",
                      "delayline", "micinput", "signal"}
 for _, name in ipairs(silentNames) do
@@ -1479,6 +1483,304 @@ for _, name in ipairs(silentNames) do
   end
   sound[name] = {new = function(...) return setmetatable({}, class) end}
 end
+
+-- Instruments: synths (voices) over note ranges.
+do
+  local instrument = silentClass({})
+  sound.instrument = {}
+  function sound.instrument.new(synth)
+    local i = setmetatable({_voices = {}, _volume = 1}, instrument)
+    if synth then i:addVoice(synth) end
+    return i
+  end
+  function instrument:addVoice(v, note, rangeEnd, transpose)
+    if type(note) == "string" then note = nil end
+    table.insert(self._voices, {synth = v, low = note or 0, high = rangeEnd or note or 127,
+                                transpose = transpose or 0})
+    return true
+  end
+  local function pick(self, note)
+    for _, v in ipairs(self._voices) do
+      if note >= v.low and note <= v.high then return v end
+    end
+    return self._voices[1]
+  end
+  function instrument:playMIDINote(note, volume, length, when)
+    local v = pick(self, note)
+    if not v then return nil end
+    return v.synth:playMIDINote(note + v.transpose, (volume or 1) * self._volume, length, when)
+  end
+  function instrument:playNote(pitch, volume, length, when)
+    local hz = frequencyOf(pitch)
+    local note = 69 + 12 * math.log(hz / 440, 2)
+    local v = pick(self, floor(note + 0.5))
+    if not v then return nil end
+    return v.synth:playNote(hz, (volume or 1) * self._volume, length, when)
+  end
+  function instrument:noteOn(note, volume) return self:playMIDINote(note, volume) end
+  function instrument:noteOff()
+    for _, v in ipairs(self._voices) do v.synth:noteOff() end
+  end
+  function instrument:allNotesOff() self:noteOff() end
+  function instrument:setVolume(l) self._volume = l end
+  function instrument:getVolume() return self._volume end
+  function instrument:setTranspose(t) for _, v in ipairs(self._voices) do v.transpose = t end end
+end
+
+-- Tracks: notes at steps, played on an instrument.
+do
+  local track = silentClass({})
+  sound.track = {}
+  function sound.track.new()
+    return setmetatable({_notes = {}, _length = 0}, track)
+  end
+  function track:addNote(step, note, length, velocity)
+    if type(step) == "table" then
+      local n = step
+      step, note, length, velocity = n.step, n.note, n.length, n.velocity
+    end
+    if type(note) == "string" then
+      local hz = frequencyOf(note)
+      note = floor(69 + 12 * math.log(hz / 440, 2) + 0.5)
+    end
+    table.insert(self._notes, {step = step, note = note, length = length or 1, velocity = velocity or 1})
+    self._sorted = false
+    self._length = max(self._length, step + (length or 1))
+  end
+  function track:setNotes(list)
+    self._notes, self._length = {}, 0
+    for _, n in ipairs(list) do self:addNote(n) end
+  end
+  function track:getNotes(step, endStep)
+    local out = {}
+    for _, n in ipairs(self._notes) do
+      if (step == nil or n.step >= step) and (endStep == nil or n.step <= endStep) then
+        out[#out + 1] = {step = n.step, note = n.note, length = n.length, velocity = n.velocity}
+      end
+    end
+    return out
+  end
+  function track:removeNote(step, note)
+    for i = #self._notes, 1, -1 do
+      local n = self._notes[i]
+      if n.step == step and n.note == note then table.remove(self._notes, i) end
+    end
+  end
+  function track:clearNotes() self._notes, self._length = {}, 0 end
+  function track:getLength() return self._length end
+  function track:getIndexForStep(step)
+    self:_sort()
+    for i, n in ipairs(self._notes) do if n.step >= step then return i end end
+    return #self._notes + 1
+  end
+  function track:getNoteAtIndex(i)
+    self:_sort()
+    local n = self._notes[i]
+    if n then return n.step, n.note, n.length, n.velocity end
+  end
+  function track:_sort()
+    if not self._sorted then
+      table.sort(self._notes, function(a, b) return a.step < b.step end)
+      self._sorted = true
+    end
+  end
+  function track:setInstrument(i) self._instrument = i end
+  function track:getInstrument() return self._instrument end
+  function track:setMuted(m) self._muted = m end
+  function track:isMuted() return self._muted or false end
+  function track:getPolyphony() return 1 end
+  function track:getNotesActive() return 0 end
+  function track:addControlSignal(s) return s end
+  function track:getControlSignals() return {} end
+  sound._track = track
+end
+
+-- Sequences: tracks played against a step clock, from a MIDI file or built
+-- by the game. Driven each frame (src/compat.lua's input hook).
+do
+  local sequence = silentClass({})
+  sound.sequence = {}
+  local playing = {}
+
+  local function u32(s, i) return (s:byte(i) << 24) | (s:byte(i + 1) << 16) | (s:byte(i + 2) << 8) | s:byte(i + 3) end
+  local function u16(s, i) return (s:byte(i) << 8) | s:byte(i + 1) end
+
+  -- A Standard MIDI File: notes per track, in ticks, and the first tempo.
+  local function parseMIDI(data)
+    if #data < 14 or data:sub(1, 4) ~= "MThd" then return nil end
+    local division = u16(data, 13)
+    if division & 0x8000 ~= 0 then division = 96 end
+    local ntracks = u16(data, 11)
+    local pos = 9 + u32(data, 5)
+    local tracks, tempo = {}, nil
+    for _ = 1, ntracks do
+      if pos + 8 > #data + 1 or data:sub(pos, pos + 3) ~= "MTrk" then break end
+      local len = u32(data, pos + 4)
+      local p, stop = pos + 8, pos + 8 + len
+      local tick, status, open, notes = 0, 0, {}, {}
+      local function varlen()
+        local v = 0
+        repeat
+          local b = data:byte(p); p = p + 1
+          v = (v << 7) | (b & 0x7f)
+        until b < 0x80 or p >= stop
+        return v
+      end
+      while p < stop do
+        tick = tick + varlen()
+        local b = data:byte(p)
+        if b >= 0x80 then status = b; p = p + 1 end
+        local kind = status & 0xf0
+        if status == 0xff then
+          local meta = data:byte(p); p = p + 1
+          local l = varlen()
+          if meta == 0x51 and l == 3 and not tempo then
+            tempo = (data:byte(p) << 16) | (data:byte(p + 1) << 8) | data:byte(p + 2)
+          end
+          p = p + l
+        elseif status == 0xf0 or status == 0xf7 then
+          p = p + varlen()
+        elseif kind == 0x90 or kind == 0x80 then
+          local note, vel = data:byte(p), data:byte(p + 1)
+          p = p + 2
+          local key = (status & 0x0f) * 128 + note
+          if kind == 0x90 and vel > 0 then
+            if open[key] then
+              local n = open[key]
+              n.length = max(1, tick - n.step)
+            end
+            local n = {step = tick, note = note, length = 1, velocity = vel / 127}
+            notes[#notes + 1] = n
+            open[key] = n
+          elseif open[key] then
+            open[key].length = max(1, tick - open[key].step)
+            open[key] = nil
+          end
+        elseif kind == 0xc0 or kind == 0xd0 then
+          p = p + 1
+        else
+          p = p + 2
+        end
+      end
+      tracks[#tracks + 1] = notes
+      pos = stop
+    end
+    local stepsPerSecond = division * 1000000 / (tempo or 500000)
+    return tracks, stepsPerSecond
+  end
+
+  function sound.sequence.new(path)
+    local seq = setmetatable({_tracks = {}, _tempo = 4, _step = 0, _loops = 1}, sequence)
+    if type(path) == "string" then
+      local f = pd.file.open(path, pd.file.kFileRead) or pd.file.open(path .. ".mid", pd.file.kFileRead)
+      if f then
+        local data = f:read(4 * 1024 * 1024)
+        f:close()
+        local tracks, tempo = parseMIDI(data or "")
+        if tracks then
+          seq._tempo = tempo
+          for _, notes in ipairs(tracks) do
+            if #notes > 0 then
+              local t = sound.track.new()
+              for _, n in ipairs(notes) do t:addNote(n.step, n.note, n.length, n.velocity) end
+              -- Silent until the game gives it an instrument, as on the
+              -- Playdate.
+              seq._tracks[#seq._tracks + 1] = t
+            end
+          end
+        end
+      end
+    end
+    return seq
+  end
+  function sequence:getTrackCount() return #self._tracks end
+  function sequence:getTrackAtIndex(i) return self._tracks[i] end
+  function sequence:setTrackAtIndex(i, t) self._tracks[i] = t end
+  function sequence:addTrack(t)
+    t = t or sound.track.new()
+    self._tracks[#self._tracks + 1] = t
+    return t
+  end
+  function sequence:getLength()
+    local n = 0
+    for _, t in ipairs(self._tracks) do n = max(n, t:getLength()) end
+    return n
+  end
+  function sequence:setTempo(stepsPerSecond) self._tempo = stepsPerSecond end
+  function sequence:getTempo() return self._tempo end
+  function sequence:getCurrentStep() return floor(self._step) end
+  function sequence:goToStep(step, play)
+    self._step = step
+    if play then self:play() end
+  end
+  function sequence:setLoops(a, b, c)
+    if b == nil then self._loopStart, self._loopEnd, self._loops = 0, nil, a
+    else self._loopStart, self._loopEnd, self._loops = a, b, c or 0 end
+  end
+  function sequence:getLoops() return self._loops end
+  function sequence:play(finishCallback)
+    self._finish = finishCallback
+    self._playing = true
+    self._loopCount = 0
+    self._last = native.clock()
+    playing[self] = true
+  end
+  function sequence:stop()
+    self._playing = false
+    playing[self] = nil
+  end
+  function sequence:isPlaying() return self._playing or false end
+  function sequence:allNotesOff()
+    for _, t in ipairs(self._tracks) do
+      local i = t:getInstrument()
+      if i and i.noteOff then i:noteOff() end
+    end
+  end
+
+  local function playRange(self, from, to)
+    local secondsPerStep = 1 / self._tempo
+    for _, t in ipairs(self._tracks) do
+      local inst = t:getInstrument()
+      if inst and not t._muted then
+        t:_sort()
+        for _, n in ipairs(t._notes) do
+          if n.step >= from and n.step < to then
+            inst:playMIDINote(n.note, n.velocity, n.length * secondsPerStep)
+          elseif n.step >= to then
+            break
+          end
+        end
+      end
+    end
+  end
+
+  -- Called every frame: advance each playing sequence.
+  function sound._q2sequences()
+    local now = native.clock()
+    for seq in pairs(playing) do
+      local from = seq._step
+      local to = from + (now - seq._last) / 1000 * seq._tempo
+      seq._last = now
+      local length = seq._loopEnd or seq:getLength()
+      if to >= length and length > 0 then
+        playRange(seq, from, length)
+        seq._loopCount = seq._loopCount + 1
+        if seq._loops == 0 or seq._loopCount < seq._loops then
+          seq._step = (seq._loopStart or 0) + (to - length)
+          playRange(seq, seq._loopStart or 0, seq._step)
+        else
+          seq:stop()
+          seq._step = 0
+          if seq._finish then seq._finish(seq) end
+        end
+      else
+        playRange(seq, from, to)
+        seq._step = to
+      end
+    end
+  end
+end
+
 sound.micinput = setmetatable({}, {__index = function() return noop end})
 sound.micinput.getLevel = zero
 sound.micinput.getSource = function() return "headset" end
