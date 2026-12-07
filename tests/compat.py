@@ -97,7 +97,7 @@ def run_game(player, wrapper, bundle, out, name, frames):
     card = out / "card" / name
     card.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, Q2_CARD_ROOT=str(card), Q2_FRAMES=str(frames), Q2_CRANK="4",
-               Q2_BUTTONS=button_script(frames), Q2_FRAME_OUT=str(frame))
+               Q2_BUTTONS=button_script(frames), Q2_FRAME_OUT=str(frame), Q2_FRAME_EVERY="100")
     try:
         run = subprocess.run([*wrapper, player, str(bundle)], env=env, capture_output=True,
                              text=True, timeout=300)
@@ -116,6 +116,17 @@ def run_game(player, wrapper, bundle, out, name, frames):
     if unimplemented:
         detail += "\nunimplemented: " + ", ".join(unimplemented)
     ratio = blank_ratio(frame) if frame.exists() else None
+    # How much of the screen is black every 100 frames: shows whether a
+    # game drew at all, and when it stopped.
+    over_time = []
+    for n in range(100, frames, 100):
+        snap = pathlib.Path(str(frame) + "-%d.pbm" % n)
+        if snap.exists():
+            value = blank_ratio(snap)
+            over_time.append("%.3f" % value if value is not None else "?")
+            snap.unlink()
+    if over_time:
+        detail += "\nblack over time: " + " ".join(over_time)
     return status, detail, ratio
 
 
@@ -200,7 +211,7 @@ def main():
     (out / "results.md").write_text(text)
     print("\n" + text)
     for name, status, detail, _ in rows:
-        if status in ("error", "timeout", "build failed"):
+        if status in ("error", "timeout", "build failed", "blank"):
             print("==== %s (%s)\n%s\n" % (name, status, detail))
     step = os.environ.get("GITHUB_STEP_SUMMARY")
     if step:

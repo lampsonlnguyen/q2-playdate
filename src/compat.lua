@@ -860,6 +860,12 @@ function spritelib:getIgnoresDrawOffset() return self._q2ido or false end
 function spritelib:setTag(tag) self._q2tag = tag end
 function spritelib:getTag() return self._q2tag or 0 end
 
+-- Flips may be named, as in the SDK ("flipX"...).
+local flips = {flipX = 1, flipY = 2, flipXY = 3}
+local function flipOf(flip)
+  if type(flip) == "string" then return flips[flip] or 0 end
+  return flip or 0
+end
 local drawModes = {copy = 0, whiteTransparent = 1, blackTransparent = 2, fillWhite = 3,
                    fillBlack = 4, XOR = 5, NXOR = 6, inverted = 7}
 local function modeOf(mode)
@@ -869,7 +875,7 @@ end
 
 function spritelib:setImage(image, flip, scale, yscale)
   self._q2img, self._q2tab, self._q2map = image, nil, nil
-  if flip ~= nil then self._q2flip = flip end
+  if flip ~= nil then self._q2flip = flipOf(flip) end
   if scale ~= nil then self._q2sx, self._q2sy = scale, yscale or scale end
   resize(self)
 end
@@ -887,7 +893,7 @@ function spritelib:setTilemap(t)
   resize(self)
 end
 function spritelib:getTilemap() return self._q2map end
-function spritelib:setImageFlip(flip) self._q2flip = flip or 0 end
+function spritelib:setImageFlip(flip) self._q2flip = flipOf(flip) end
 function spritelib:getImageFlip() return self._q2flip end
 function spritelib:setImageDrawMode(mode) self._q2mode = modeOf(mode) end
 function spritelib:getImageDrawMode() return self._q2mode end
@@ -904,8 +910,13 @@ end
 function spritelib:getScale() return self._q2sx or 1, self._q2sy or self._q2sx or 1 end
 function spritelib:setOpaque(v) self._q2opaque = v end
 function spritelib:isOpaque() return self._q2opaque or false end
-function spritelib:setAlwaysRedraw(v) self._q2always = v end
-function spritelib:getAlwaysRedraw() return self._q2always or false end
+-- setAlwaysRedraw is the module's: redraw the whole screen every update.
+local alwaysRedraw = false
+function spritelib.setAlwaysRedraw(a, b)
+  if type(a) == "table" then a = b end
+  alwaysRedraw = a and true or false
+end
+function spritelib.getAlwaysRedraw() return alwaysRedraw end
 function spritelib:setRedrawsOnImageChange() end
 function spritelib:setRedrawOnImageChange() end
 function spritelib:setStencilImage() end
@@ -1136,6 +1147,15 @@ function spritelib.addDirtyRect(a, b, c, d, e)
   addDirty(a, b, c, d)
 end
 function spritelib.redrawBackground() fullRedraw = true end
+-- Clearing the screen wipes the sprites too: the next update redraws all
+-- (games commonly clear and then call sprite.update every frame).
+do
+  local clear = gfx.clear
+  function gfx.clear(...)
+    fullRedraw = true
+    return clear(...)
+  end
+end
 function spritelib:markDirty() self._q2dirty = true end
 
 local function intersectRect(ax, ay, aw, ah, bx, by, bw, bh)
@@ -1192,7 +1212,7 @@ function spritelib.update()
     local state = {x, y, w, h, visible, imageOf(s) or s._q2map, s._q2flip, s._q2mode,
                    s._q2rot, s._q2sx, s._q2z}
     local before = drawn[s]
-    local changed = before == nil or s._q2dirty or s._q2always
+    local changed = before == nil or s._q2dirty
     if not changed then
       for k = 1, #state do if before[k] ~= state[k] then changed = true break end end
     end
@@ -1210,7 +1230,7 @@ function spritelib.update()
 
   local area = 0
   for _, r in ipairs(dirty) do area = area + r[3] * r[4] end
-  if fullRedraw or area > SCREEN_W * SCREEN_H * 0.6 then dirty = {{0, 0, SCREEN_W, SCREEN_H}} end
+  if fullRedraw or alwaysRedraw or area > SCREEN_W * SCREEN_H * 0.6 then dirty = {{0, 0, SCREEN_W, SCREEN_H}} end
   fullRedraw = false
 
   local cx, cy, cw, ch = gfx.getScreenClipRect()
@@ -1427,6 +1447,9 @@ end
 ---------------------------------------------------------------------------
 
 gfx.kPolygonFillNonZero, gfx.kPolygonFillEvenOdd = 0, 1
+gfx.kImageUnflipped, gfx.kImageFlippedX, gfx.kImageFlippedY, gfx.kImageFlippedXY = 0, 1, 2, 3
+gfx.font.kLanguageEnglish, gfx.font.kLanguageJapanese = 0, 1
+function pd.getSystemLanguage() return gfx.font.kLanguageEnglish end
 local fillRule = gfx.kPolygonFillNonZero
 function gfx.setPolygonFillRule(rule) fillRule = rule end
 
@@ -1653,10 +1676,11 @@ do
     return list
   end
   local newImage = image.new
-  function image.new(a, ...)
-    if type(a) ~= "string" then return newImage(a, ...) end
+  function image.new(a, b, ...)
+    if type(a) ~= "string" then return newImage(a, b, ...) end
+    local rest = {b, ...}
     for _, path in ipairs(variants(a)) do
-      local img, err = newImage(path, ...)
+      local img, err = newImage(path, table.unpack(rest))
       if img then return img, err end
     end
     return nil, "could not load " .. a

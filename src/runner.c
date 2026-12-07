@@ -691,6 +691,18 @@ int main(int argc, char **argv)
             p = comma ? comma + 1 : NULL;
         }
         char failure[2048];
+        /* Q2_FRAME_EVERY=N with Q2_FRAME_OUT: also frame-<n>.pbm every N
+         * frames beside it, to see a run over time. */
+        const char *every = getenv("Q2_FRAME_EVERY");
+        const char *out = getenv("Q2_FRAME_OUT");
+        if (every && out && atoi(every) > 0 && frames > 0 && frames % atoi(every) == 0) {
+            char saved[1024], path[1100];
+            snprintf(saved, sizeof saved, "%s", out);
+            snprintf(path, sizeof path, "%s-%d.pbm", saved, frames);
+            setenv("Q2_FRAME_OUT", path, 1);
+            card_frame_out();
+            setenv("Q2_FRAME_OUT", saved, 1);
+        }
         if (card_lua_step(lua, buttons, crank, failure, sizeof failure) != 0) {
             fprintf(stderr, "frame %d: %s\n", frames, failure);
             card_frame_out();
