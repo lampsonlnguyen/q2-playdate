@@ -1261,6 +1261,10 @@ function spritelib.update()
   local background = gfx.getBackgroundColor()
   local debugging = debugAt and updates == debugAt
   if debugging then
+    local screen, depth = native.target()
+    print(string.format("  target screen=%s stack=%d; gfx.setDrawOffset=%s setScreenClipRect=%s fillRect=%s",
+      tostring(screen), depth, tostring(gfx.setDrawOffset), tostring(gfx.setScreenClipRect),
+      tostring(gfx.fillRect)))
     print(string.format("  dirty rects %d (first %s), black before %d, color %s, mode %s, clip %s,%s,%s,%s",
       #dirty, dirty[1] and table.concat(dirty[1], ",") or "-", native.screenBlack(),
       tostring(gfx.getColor()), tostring(gfx.getImageDrawMode()), tostring(cx), tostring(cy),
@@ -1298,7 +1302,13 @@ function spritelib.update()
             if kx then
               gfx.setDrawOffset(sx, sy)
               gfx.setScreenClipRect(kx, ky, kw, kh)
+              local before = debugging and native.screenBlack()
               s:draw(ix - sx, iy - sy, iw, ih)
+              if debugging then
+                local _, _, dox, doy = native.target()
+                print(string.format("  drew %s at %d,%d clip %d,%d %dx%d offset %d,%d: black %d -> %d",
+                  tostring(s.className or ""), sx, sy, kx, ky, kw, kh, dox, doy, before, native.screenBlack()))
+              end
             end
           end
         end

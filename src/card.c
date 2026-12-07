@@ -1356,6 +1356,16 @@ static int helper_screen_black(lua_State *lua)
     return 1;
 }
 
+/* Where drawing goes now, and the context stack depth (for debugging). */
+static int helper_target(lua_State *lua)
+{
+    lua_pushboolean(lua, gfx.target.screen);
+    lua_pushinteger(lua, gfx.stack_top);
+    lua_pushinteger(lua, gfx.offset_x);
+    lua_pushinteger(lua, gfx.offset_y);
+    return 4;
+}
+
 static int helper_exit(lua_State *lua)
 {
     (void)lua;
@@ -1486,7 +1496,7 @@ void card_lua_init(lua_State *lua)
         {"pressed", helper_pressed}, {"released", helper_released},
         {"takeCrank", get_crank_change}, {"clock", helper_clock},
         {"unixTime", helper_unix_time}, {"zoneOffset", helper_zone_offset}, {"wait", helper_wait},
-        {"exitToLauncher", helper_exit}, {"box", helper_box}, {"env", helper_env}, {"screenBlack", helper_screen_black},
+        {"exitToLauncher", helper_exit}, {"box", helper_box}, {"env", helper_env}, {"screenBlack", helper_screen_black}, {"target", helper_target},
         {NULL, NULL}
     };
     if (luaL_loadbuffer(lua, compat_lua, sizeof compat_lua - 1, "=q2-compat") == LUA_OK) {

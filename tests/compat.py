@@ -142,9 +142,10 @@ def run_game(player, wrapper, bundle, out, name, frames):
     else:
         detail = lines[-1] if lines else ""
         listing = [l for l in lines if l.startswith("sprites at update") or l.startswith("  z=")
-                   or l.startswith("  dirty rects") or l.startswith("  black ")]
+                   or l.startswith("  dirty rects") or l.startswith("  black ")
+                   or l.startswith("  target ") or l.startswith("  drew ")]
         if listing:
-            detail += "\n" + "\n".join(listing[:42])
+            detail += "\n" + "\n".join(listing[:80])
     if unimplemented:
         detail += "\nunimplemented: " + ", ".join(unimplemented)
     ratio = blank_ratio(frame) if frame.exists() else None
