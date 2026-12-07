@@ -14,6 +14,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+
 #define REG_SAMPLE "q2.sound.sample"
 #define REG_SAMPLEPLAYER "q2.sound.sampleplayer"
 #define REG_FILEPLAYER "q2.sound.fileplayer"
@@ -178,8 +182,152 @@ static void mix_file(LPlayer *p, int32_t *mix, unsigned frames)
     }
 }
 
+
+/* ---- synth voices ---------------------------------------------------------
+ * playdate.sound.synth notes (src/compat.lua): a waveform at a frequency
+ * through an ADSR envelope, mixed with the players. */
+enum { MAX_VOICES = 24 };
+
+typedef struct {
+    int active, wave, released;
+    double phase, step;         /* cycles */
+    float volume, level;        /* level: the envelope now (0..1) */
+    float attack, decay, sustain, release;  /* rates per frame; sustain level */
+    int64_t hold;               /* frames until release; -1 = until noteOff */
+    uint32_t noise;
+    int id;
+} Voice;
+
+static Voice voices[MAX_VOICES];
+static int next_voice_id = 1;
+
+static float voice_wave(Voice *v)
+{
+    double t = v->phase - floor(v->phase);
+    switch (v->wave) {
+    case 1: return (float)(t < 0.5 ? 4 * t - 1 : 3 - 4 * t);           /* triangle */
+    case 2: return (float)sin(t * 2 * M_PI);                            /* sine */
+    case 3:                                                            /* noise */
+        v->noise = v->noise * 1664525u + 1013904223u;
+        return (float)((int32_t)v->noise >> 16) / 32768.0f;
+    case 4: return (float)(2 * t - 1);                                  /* sawtooth */
+    default: return t < 0.5 ? 1.0f : -1.0f;                             /* square */
+    }
+}
+
+static void mix_voices(int32_t *mix, unsigned frames)
+{
+    for (int i = 0; i < MAX_VOICES; i++) {
+        Voice *v = &voices[i];
+        if (!v->active)
+            continue;
+        for (unsigned f = 0; f < frames; f++) {
+            if (!v->released) {
+                if (v->hold >= 0 && v->hold-- == 0)
+                    v->released = 1;
+            }
+            if (v->released) {
+                v->level -= v->release;
+                if (v->level <= 0) {
+                    v->active = 0;
+                    break;
+                }
+            } else if (v->attack > 0) {
+                v->level += v->attack;
+                if (v->level >= 1) {
+                    v->level = 1;
+                    v->attack = 0;
+                }
+            } else if (v->level > v->sustain) {
+                v->level -= v->decay;
+                if (v->level < v->sustain)
+                    v->level = v->sustain;
+            }
+            int32_t sample = (int32_t)(voice_wave(v) * v->level * v->volume * 9000);
+            mix[2 * f] += sample;
+            mix[2 * f + 1] += sample;
+            v->phase += v->step;
+        }
+    }
+}
+
+static int voices_active(void)
+{
+    for (int i = 0; i < MAX_VOICES; i++)
+        if (voices[i].active)
+            return 1;
+    return 0;
+}
+
+static float per_frame(double seconds)
+{
+    return seconds > 0 ? (float)(1.0 / (seconds * OUT_RATE)) : 0;
+}
+
+/* playdate.sound._q2voice(wave, frequency, volume, seconds, attack, decay,
+ * sustain, release) -> id; seconds < 0 holds until _q2voiceOff(id). */
+static int voice_start(lua_State *lua)
+{
+    int wave = (int)luaL_optinteger(lua, 1, 0);
+    double frequency = luaL_checknumber(lua, 2);
+    double volume = luaL_optnumber(lua, 3, 1);
+    double seconds = luaL_optnumber(lua, 4, 0.25);
+    double attack = luaL_optnumber(lua, 5, 0), decay = luaL_optnumber(lua, 6, 0);
+    double sustain = luaL_optnumber(lua, 7, 1), release = luaL_optnumber(lua, 8, 0.05);
+    if (!(frequency > 0 && frequency < 20000) || !(volume > 0)) {
+        lua_pushinteger(lua, 0);
+        return 1;
+    }
+    Voice *v = NULL;
+    for (int i = 0; i < MAX_VOICES && !v; i++)
+        if (!voices[i].active)
+            v = &voices[i];
+    if (!v) {
+        v = &voices[0];   /* steal the oldest slot */
+        for (int i = 1; i < MAX_VOICES; i++)
+            if (voices[i].id < v->id)
+                v = &voices[i];
+    }
+    memset(v, 0, sizeof *v);
+    v->active = 1;
+    v->wave = wave;
+    v->step = frequency / OUT_RATE;
+    v->volume = (float)(volume > 1 ? 1 : volume);
+    v->attack = per_frame(attack);
+    v->level = v->attack > 0 ? 0 : 1;
+    v->decay = per_frame(decay) * (float)(1 - sustain);
+    v->sustain = (float)(sustain < 0 ? 0 : sustain > 1 ? 1 : sustain);
+    v->release = release > 0 ? per_frame(release) : 1;
+    v->hold = seconds < 0 ? -1 : (int64_t)(seconds * OUT_RATE);
+    v->noise = 0x12345678u;
+    v->id = next_voice_id++;
+    lua_pushinteger(lua, v->id);
+    return 1;
+}
+
+static int voice_stop(lua_State *lua)
+{
+    lua_Integer id = luaL_checkinteger(lua, 1);
+    for (int i = 0; i < MAX_VOICES; i++)
+        if (voices[i].active && voices[i].id == id)
+            voices[i].released = 1;
+    return 0;
+}
+
+static int voice_playing(lua_State *lua)
+{
+    lua_Integer id = luaL_checkinteger(lua, 1);
+    int on = 0;
+    for (int i = 0; i < MAX_VOICES; i++)
+        if (voices[i].active && voices[i].id == id)
+            on = 1;
+    lua_pushboolean(lua, on);
+    return 1;
+}
+
 void lua_sound_mix(int32_t *mix, unsigned frames)
 {
+    mix_voices(mix, frames);
     for (int i = 0; i < playing_count; i++) {
         LPlayer *p = playing[i];
         if (!p->playing || p->paused)
@@ -193,6 +341,8 @@ void lua_sound_mix(int32_t *mix, unsigned frames)
 
 int lua_sound_active(void)
 {
+    if (voices_active())
+        return 1;
     for (int i = 0; i < playing_count; i++)
         if (playing[i]->playing && !playing[i]->paused)
             return 1;
@@ -229,6 +379,7 @@ void lua_sound_callbacks(void)
 
 void lua_sound_reset(void)
 {
+    memset(voices, 0, sizeof voices);
     playing_count = 0;
     root = NULL;
 }
@@ -756,4 +907,11 @@ void lua_sound_install(lua_State *lua)
     constructor(lua, "fileplayer", fileplayer_new);
     root = lua;
     playing_count = 0;
+    memset(voices, 0, sizeof voices);
+    lua_pushcfunction(lua, voice_start);
+    lua_setfield(lua, -2, "_q2voice");
+    lua_pushcfunction(lua, voice_stop);
+    lua_setfield(lua, -2, "_q2voiceOff");
+    lua_pushcfunction(lua, voice_playing);
+    lua_setfield(lua, -2, "_q2voicePlaying");
 }

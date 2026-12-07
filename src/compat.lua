@@ -1338,30 +1338,49 @@ local function frequencyOf(note)
   return note
 end
 
--- Synths: a table per synth; notes go to the runtime's square-wave voice.
-local squareSynth = sound.synth and sound.synth.new and sound.synth.new()
+-- Synths: notes are voices in lua_sound.c's mixer (waveform and ADSR).
 local synthClass = silentClass({})
-function synthClass:playNote(pitch, volume, length, when)
+local function voice(self, pitch, volume, seconds)
   local f = frequencyOf(pitch)
-  if squareSynth and f >= 1 and f <= 10000 then
-    local v = math.max(0, math.min(1, (volume or 1) * (self._volume or 1)))
-    squareSynth:playNote(f, v, math.max(0.01, math.min(10, length or 0.25)))
-  end
-  self._playing = true
+  local v = (volume or 1) * (self._volume or 1)
+  return sound._q2voice(self._waveform or 0, f, v, seconds, self._attack or 0, self._decay or 0,
+                        self._sustain or 1, self._release or 0.05)
+end
+function synthClass:playNote(pitch, volume, length, when)
+  self._voice = voice(self, pitch, volume, length or -1)
   return true
 end
 function synthClass:playMIDINote(note, volume, length, when)
   return self:playNote(note, volume, length, when)
 end
-function synthClass:noteOn(pitch, volume) return self:playNote(pitch, volume, 0.5) end
-function synthClass:noteOff() self._playing = false end
-function synthClass:stop() self._playing = false end
-function synthClass:isPlaying() return self._playing or false end
+function synthClass:noteOn(pitch, volume) return self:playNote(pitch, volume, nil) end
+function synthClass:noteOff() if self._voice then sound._q2voiceOff(self._voice) end end
+function synthClass:stop() self:noteOff() end
+function synthClass:isPlaying() return self._voice ~= nil and sound._q2voicePlaying(self._voice) end
 function synthClass:setVolume(left, right) self._volume = left end
 function synthClass:getVolume() return self._volume or 1 end
-function synthClass:copy() return setmetatable(table.shallowcopy(self), synthClass) end
-function synthClass:setWaveform(w) self._waveform = w end
+function synthClass:copy()
+  local c = {}
+  for k, v in pairs(self) do c[k] = v end
+  c._voice = nil
+  return setmetatable(c, synthClass)
+end
+function synthClass:setWaveform(w) self._waveform = type(w) == "number" and w or 0 end
 function synthClass:getWaveform() return self._waveform or 0 end
+function synthClass:setAttack(t) self._attack = t end
+function synthClass:setDecay(t) self._decay = t end
+function synthClass:setSustain(level) self._sustain = level end
+function synthClass:setRelease(t) self._release = t end
+function synthClass:setADSR(a, d, s, r) self._attack, self._decay, self._sustain, self._release = a, d, s, r end
+function synthClass:getEnvelope()
+  local synth = self
+  return setmetatable({}, {__index = function(_, k)
+    local setters = {setAttack = "setAttack", setDecay = "setDecay", setSustain = "setSustain",
+                     setRelease = "setRelease"}
+    if setters[k] then return function(_, v) synth[setters[k]](synth, v) end end
+    return noop
+  end})
+end
 sound.synth = sound.synth or {}
 function sound.synth.new(waveform, sample)
   return setmetatable({_waveform = type(waveform) == "number" and waveform or 0}, synthClass)
@@ -1385,13 +1404,21 @@ for _, name in ipairs(silentNames) do
   end
   class.getInstrument = function(self) return self._instrument or sound.instrument.new() end
   class.setInstrument = function(self, i) self._instrument = i end
-  class.addVoice = function(self, v) return v end
+  class.addVoice = function(self, v) self._voices = self._voices or {}; table.insert(self._voices, v); return v end
   class.addTap = function(self) return sound.delayline.new() end
   class.copy = function(self) return setmetatable(table.shallowcopy(self), class) end
   class.play = function(self, ...) self._playing = true; return true end
-  class.playNote = function() return true end
-  class.playMIDINote = function() return true end
-  class.noteOn = function() return true end
+  -- An instrument plays notes on its synths.
+  class.playNote = function(self, pitch, volume, length)
+    local v = self._voices and self._voices[1]
+    if v and v.playNote then return v:playNote(pitch, volume, length) end
+    return true
+  end
+  class.playMIDINote = function(self, note, volume, length) return class.playNote(self, note, volume, length) end
+  class.noteOn = function(self, note, volume) return class.playNote(self, note, volume) end
+  class.noteOff = function(self)
+    for _, v in ipairs(self._voices or {}) do if v.noteOff then v:noteOff() end end
+  end
   sound[name] = {new = function(...) return setmetatable({}, class) end}
 end
 sound.micinput = setmetatable({}, {__index = function() return noop end})
