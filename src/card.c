@@ -1495,14 +1495,11 @@ static void display_frame(Display *display, uint8_t picture[SOURCE_HEIGHT][SOURC
     display_paint(display, frame_color, &source);
 }
 
-static uint32_t anim_color(void *context, int x, int y)
-{
-    return launch_anim_pixel(context, x, y);
-}
-
 /* The launch animation: .emuhub/q2-playdate/launch.q2la if the player
  * made their own (tools/launch_anim.py), else the one beside the program.
  * .emuhub/q2-playdate/launch-off turns it off. Loaded once. */
+static const char *launch_file;   /* card_launch_preview's */
+
 static LaunchAnim *launch_animation(void)
 {
     static int tried;
@@ -1510,6 +1507,8 @@ static LaunchAnim *launch_animation(void)
     if (tried)
         return anim;
     tried = 1;
+    if (launch_file)
+        return anim = launch_anim_load(launch_file);
     if (access(DATA_ROOT "/launch-off", F_OK) == 0)
         return NULL;
     anim = launch_anim_load(DATA_ROOT "/launch.q2la");
@@ -1528,44 +1527,340 @@ static LaunchAnim *launch_animation(void)
     return anim;
 }
 
-/* Play the launch animation before a game opens. Any key or tap skips it;
- * Return cancels the launch. 0: open the game, 1: cancelled, -1: the
+/* A bundle's name and launcher folder from its pdxinfo; the name falls
+ * back to the folder's, less ".pdx". */
+static void bundle_details(const char *bundle, char *name, size_t name_size,
+                           char *images, size_t images_size)
+{
+    const char *base = strrchr(bundle, '/');
+    snprintf(name, name_size, "%s", base ? base + 1 : bundle);
+    size_t length = strlen(name);
+    if (length > 4 && strcasecmp(name + length - 4, ".pdx") == 0)
+        name[length - 4] = '\0';
+    images[0] = '\0';
+    char path[600];
+    snprintf(path, sizeof path, "%s/pdxinfo", bundle);
+    FILE *info = fopen(path, "r");
+    if (!info)
+        return;
+    char line[256];
+    while (fgets(line, sizeof line, info)) {
+        line[strcspn(line, "\r\n")] = '\0';
+        if (strncmp(line, "name=", 5) == 0 && line[5])
+            snprintf(name, name_size, "%s", line + 5);
+        else if (strncmp(line, "imagePath=", 10) == 0 && line[10] && !strstr(line, ".."))
+            snprintf(images, images_size, "%s", line + 10);
+    }
+    fclose(info);
+}
+
+/* Text in the system font into a byte map, 1 where there is ink; NULL if
+ * empty. */
+static uint8_t *text_map(const char *text, int *width, int *height)
+{
+    FontData font = {system_font, system_font_size, 2, 0};
+    int h = 0, w = font_data_text(&font, text, 0, 0, NULL, 0, 0, 0, 0, 0, -1, -1, &h);
+    if (w <= 0 || h <= 0 || w > 4000 || h > 400)
+        return NULL;
+    uint8_t *bits = malloc((size_t)w * h);
+    if (!bits)
+        return NULL;
+    memset(bits, 1, (size_t)w * h);
+    DrawTarget target = {.bits = bits, .width = w, .height = h, .stride = w};
+    font_data_text(&font, text, 0, 0, &target, 0, 0, 0, 0, 0, w, h, &h);
+    for (int i = 0; i < w * h; i++)
+        bits[i] = bits[i] == 0;
+    *width = w;
+    *height = h;
+    return bits;
+}
+
+/* Shrink an ink map (1 = ink) to fit width x height, centred, as ink
+ * levels 0..255; never enlarged past `most` times. */
+static void fit_map(const uint8_t *src, int sw, int sh, uint8_t *out, int width, int height, int most)
+{
+    memset(out, 0, (size_t)width * height);
+    int fw = width, fh = sh * width / sw;
+    if (fh > height) {
+        fh = height;
+        fw = sw * height / sh;
+    }
+    if (fw > sw * most || fh > sh * most) {
+        fw = sw * most;
+        fh = sh * most;
+    }
+    if (fw < 1 || fh < 1)
+        return;
+    int ox = (width - fw) / 2, oy = (height - fh) / 2;
+    for (int y = 0; y < fh; y++) {
+        int y0 = y * sh / fh, y1 = (y + 1) * sh / fh;
+        if (y1 <= y0)
+            y1 = y0 + 1;
+        for (int x = 0; x < fw; x++) {
+            int x0 = x * sw / fw, x1 = (x + 1) * sw / fw;
+            if (x1 <= x0)
+                x1 = x0 + 1;
+            int ink = 0;
+            for (int yy = y0; yy < y1; yy++)
+                for (int xx = x0; xx < x1; xx++)
+                    ink += src[yy * sw + xx];
+            out[(oy + y) * width + ox + x] = (uint8_t)(ink * 255 / ((x1 - x0) * (y1 - y0)));
+        }
+    }
+}
+
+/* What the console's display shows for a game: its launcher card, or its
+ * name. Width x height ink levels, malloc'd; NULL without a display. */
+static uint8_t *launch_card(const LaunchAnim *anim, const char *bundle, const char *name,
+                            const char *images)
+{
+    int width, height;
+    if (!launch_anim_screen(anim, &width, &height))
+        return NULL;
+    uint8_t *card = calloc((size_t)width * height, 1);
+    if (!card)
+        return NULL;
+    Image *image = NULL;
+    char path[700];
+    const char *folders[] = {images, "launcher", "images/launcher"};
+    for (int i = 0; i < 3 && !image; i++) {
+        if (!folders[i][0])
+            continue;
+        snprintf(path, sizeof path, "%s/%s/card.pdi", bundle, folders[i]);
+        if (image_load_file(path, &image) != 0)
+            image = NULL;
+    }
+    if (image && image->width > 0 && image->height > 0 && image->width <= 1024 && image->height <= 1024) {
+        int w = image->width, h = image->height;
+        uint8_t *ink = calloc((size_t)w * h, 1);
+        if (ink) {
+            for (int y = 0; y < image->bh; y++)
+                for (int x = 0; x < image->bw; x++) {
+                    int lx = x + image->xoff, ly = y + image->yoff;
+                    if (lx >= w || ly >= h)
+                        continue;
+                    int bit = 7 - x % 8;
+                    int opaque = !image->mask || (image->mask[y * image->rowbytes + x / 8] >> bit & 1);
+                    int white = image->bitmap[y * image->rowbytes + x / 8] >> bit & 1;
+                    if (image->inverted)
+                        white = !white;
+                    ink[ly * w + lx] = opaque && !white;
+                }
+            fit_map(ink, w, h, card, width, height, 1);
+            free(ink);
+        }
+        image_free(image);
+        return card;
+    }
+    if (image)
+        image_free(image);
+    /* No card: the game's name, on two lines when it is long. */
+    char text[160];
+    snprintf(text, sizeof text, "%s", name);
+    size_t length = strlen(text);
+    if (length > 14) {
+        char *space = NULL;
+        for (char *p = text; *p; p++)
+            if (*p == ' ' && (!space || labs((long)(p - text) - (long)length / 2) <
+                                        labs((long)(space - text) - (long)length / 2)))
+                space = p;
+        if (space)
+            *space = '\n';
+    }
+    int w, h;
+    uint8_t *ink = text_map(text, &w, &h);
+    if (ink) {
+        int pad = 6;
+        uint8_t *framed = calloc((size_t)(w + 2 * pad) * (h + 2 * pad), 1);
+        if (framed) {
+            for (int y = 0; y < h; y++)
+                memcpy(framed + (y + pad) * (w + 2 * pad) + pad, ink + y * w, (size_t)w);
+            fit_map(framed, w + 2 * pad, h + 2 * pad, card, width, height, 2);
+            free(framed);
+        }
+        free(ink);
+    }
+    return card;
+}
+
+/* The game's name below the console, in the theme's title colour. */
+static void draw_launch_name(uint32_t *view, const char *name, uint32_t colour)
+{
+    char text[160];
+    snprintf(text, sizeof text, "%s", name);
+    for (char *p = text; *p; p++)
+        if (*p == '\n')
+            *p = ' ';
+    int w, h;
+    uint8_t *ink = text_map(text, &w, &h);
+    size_t length = strlen(text);
+    while (ink && w > LAUNCH_VIEW_W - 24 && length > 4) {
+        free(ink);
+        /* Shorten on a character boundary and end with "...". */
+        length--;
+        while (length > 1 && ((unsigned char)text[length] & 0xc0) == 0x80)
+            length--;
+        strcpy(text + length, "...");
+        ink = text_map(text, &w, &h);
+    }
+    if (!ink)
+        return;
+    int left = (LAUNCH_VIEW_W - w) / 2, top = LAUNCH_NAME_Y + (LAUNCH_VIEW_H - LAUNCH_NAME_Y - h) / 2;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+            if (ink[y * w + x] && left + x >= 0 && left + x < LAUNCH_VIEW_W && top + y >= 0 && top + y < LAUNCH_VIEW_H)
+                view[(top + y) * LAUNCH_VIEW_W + left + x] = colour;
+    free(ink);
+}
+
+typedef struct {
+    const uint32_t *from, *to;
+    unsigned t;
+} Blend;
+
+static uint32_t blend_color(void *context, int x, int y)
+{
+    Blend *blend = context;
+    size_t i = (size_t)y * LAUNCH_VIEW_W + x;
+    return blend->t >= 256 ? blend->to[i] : launch_mix(blend->from[i], blend->to[i], blend->t);
+}
+
+/* Waits until `until` for a key or a tap: 1 pressed, 0 time's up, -1 the
  * input socket failed. */
-static int play_launch(int fd, Display *display)
+static int launch_wait(int fd, int64_t until)
+{
+    if (fd < 0)
+        return 0;
+    for (;;) {
+        int64_t remaining = until - now_ms();
+        if (remaining <= 0)
+            return 0;
+        struct pollfd input = {.fd = fd, .events = POLLIN};
+        int ready = poll(&input, 1, (int)remaining);
+        if (ready < 0 && errno == EINTR)
+            continue;
+        if (ready < 0 || (ready > 0 && !(input.revents & POLLIN)))
+            return -1;
+        if (!ready)
+            return 0;
+        char message[64], type;
+        int value, axis;
+        ssize_t length = recv(fd, message, sizeof message - 1, 0);
+        if (length <= 0)
+            continue;
+        message[length] = '\0';
+        if ((sscanf(message, "k %c %d", &type, &value) == 2 && type == 'u') ||
+            (sscanf(message, "t %c %d %d", &type, &value, &axis) == 3 && type == 'u'))
+            return 1;
+    }
+}
+
+/* Where the launch animation goes: the screen, or numbered PPM files
+ * (card_launch_preview), each named with how long it stays up. */
+typedef struct {
+    Display *display;
+    const char *outdir;
+    int count;
+} LaunchShow;
+
+static void launch_present(LaunchShow *show, Blend *blend, int ms)
+{
+    if (show->display) {
+        display_paint(show->display, blend_color, blend);
+        return;
+    }
+    char path[600];
+    snprintf(path, sizeof path, "%s/%03d-%d.ppm", show->outdir, show->count++, ms);
+    FILE *out = fopen(path, "wb");
+    if (!out)
+        return;
+    fprintf(out, "P6\n%d %d\n255\n", LAUNCH_VIEW_W, LAUNCH_VIEW_H);
+    for (int y = 0; y < LAUNCH_VIEW_H; y++)
+        for (int x = 0; x < LAUNCH_VIEW_W; x++) {
+            uint32_t c = blend_color(blend, x, y);
+            fputc((int)(c >> 16 & 255), out);
+            fputc((int)(c >> 8 & 255), out);
+            fputc((int)(c & 255), out);
+        }
+    fclose(out);
+}
+
+/* Before a game opens, as N64 inserts its cartridge: the library fades
+ * into the console on the theme's background, the console plays its
+ * animation, and its display then shows the game's card, with the game's
+ * name below. Any key or tap skips to the end. 0: open the game, -1: the
+ * input socket failed. */
+static int play_launch(int fd, LaunchShow *show,
+                       uint8_t library[SOURCE_HEIGHT][SOURCE_WIDTH], const char *bundle)
 {
     LaunchAnim *anim = launch_animation();
     int count = launch_anim_frames(anim);
-    for (int i = 0; i < count; i++) {
-        int64_t shown = now_ms();
-        if (launch_anim_decode(anim, i) != 0)
-            return 0;
-        display_paint(display, anim_color, anim);
-        int64_t until = shown + launch_anim_delay(anim, i);
-        for (;;) {
-            int64_t remaining = until - now_ms();
-            if (remaining <= 0)
-                break;
-            struct pollfd input = {.fd = fd, .events = POLLIN};
-            int ready = poll(&input, 1, (int)remaining);
-            if (ready < 0 && errno == EINTR)
-                continue;
-            if (ready < 0 || (ready > 0 && !(input.revents & POLLIN)))
-                return -1;
-            if (!ready)
-                break;
-            char message[64], type;
-            int value, axis;
-            ssize_t length = recv(fd, message, sizeof message - 1, 0);
-            if (length <= 0)
-                continue;
-            message[length] = '\0';
-            if (sscanf(message, "k %c %d", &type, &value) == 2 && type == 'u')
-                return value == BACK_KEY ? 1 : 0;
-            if (sscanf(message, "t %c %d %d", &type, &value, &axis) == 3 && type == 'u')
-                return 0;
+    if (!count)
+        return 0;
+    static uint32_t stage[LAUNCH_VIEW_W * LAUNCH_VIEW_H], shown[LAUNCH_VIEW_W * LAUNCH_VIEW_H],
+                    before[LAUNCH_VIEW_W * LAUNCH_VIEW_H];
+    LaunchTheme theme;
+    launch_theme_read(&theme, getenv("Q2_POPUP"));
+    launch_backdrop(&theme, stage);
+    char name[256], images[256];
+    bundle_details(bundle, name, sizeof name, images, sizeof images);
+    draw_launch_name(stage, name, theme.title);
+    uint8_t *card = launch_card(anim, bundle, name, images);
+    for (int y = 0; y < LAUNCH_VIEW_H; y++)
+        for (int x = 0; x < LAUNCH_VIEW_W; x++)
+            before[y * LAUNCH_VIEW_W + x] = screen_color(library, x, y, 0);
+
+    int result = 0, pressed = 0;
+    Blend blend = {before, shown, 0};
+    if (launch_anim_compose(anim, 0, stage, card, shown) != 0)
+        goto done;
+    /* The library fades into the console. */
+    for (int step = 1; step <= 6 && !pressed; step++) {
+        int64_t start = now_ms();
+        blend.t = (unsigned)(step * 256 / 6);
+        launch_present(show, &blend, 35);
+        pressed = launch_wait(fd, start + 35);
+        if (pressed < 0) {
+            result = -1;
+            goto done;
         }
     }
-    return 0;
+    blend.t = 256;
+    for (int i = 0; i < count && !pressed; i++) {
+        int64_t start = now_ms();
+        if (launch_anim_compose(anim, i, stage, card, shown) != 0)
+            goto done;
+        launch_present(show, &blend, i == count - 1 ? 400 : launch_anim_delay(anim, i));
+        pressed = launch_wait(fd, start + launch_anim_delay(anim, i));
+        if (pressed < 0) {
+            result = -1;
+            goto done;
+        }
+    }
+    if (pressed && launch_anim_compose(anim, count - 1, stage, card, shown) == 0)
+        launch_present(show, &blend, 250);
+    /* A moment on the last frame, then the game loads. */
+    if (launch_wait(fd, now_ms() + (pressed ? 250 : 400)) < 0)
+        result = -1;
+done:
+    free(card);
+    return result;
+}
+
+/* Headless: the launch animation for a bundle, as PPM files in outdir
+ * (q2-playdate --launch-preview game.pdx outdir [anim.q2la]). */
+int card_launch_preview(const char *bundle, const char *outdir, const char *anim)
+{
+    launch_file = anim;
+    if (!launch_animation())
+        return 1;
+    static uint8_t library[SOURCE_HEIGHT][SOURCE_WIDTH];
+    static Picker picker;
+    picker.count = 1;
+    snprintf(picker.games[0], sizeof picker.games[0], "%s", "CRANK DEMO");
+    picker_draw(&picker, library, "", 0);
+    LaunchShow show = {.outdir = outdir};
+    return play_launch(-1, &show, library, bundle) != 0 || show.count == 0;
 }
 
 static void present_browser(void *context, uint8_t picture[PICKER_HEIGHT][PICKER_WIDTH])
@@ -1822,19 +2117,14 @@ static int run_library(int fd, Display *display)
             back_since = -1;
         }
         if (launch) {
-            int skip = play_launch(fd, display);
-            if (skip < 0) {
+            char path[512];
+            picker_path(&picker, path, sizeof path);
+            LaunchShow show = {.display = display};
+            if (play_launch(fd, &show, menu_frame, path) < 0) {
                 result = 1;
                 break;
             }
-            if (skip > 0) {
-                back_since = -1;
-                launch = 0;
-            }
-        }
-        if (launch) {
-            char path[512];
-            picker_path(&picker, path, sizeof path);
+            back_since = -1;
             physical = touch = pressed = released = 0;
             crank_change = 0;
             frames = 0;

@@ -563,6 +563,8 @@ int main(int argc, char **argv)
         runtime_set_output(argc > 1 ? argv[1] : NULL);
         return card_run();
     }
+    if ((argc == 4 || argc == 5) && strcmp(argv[1], "--launch-preview") == 0)
+        return card_launch_preview(argv[2], argv[3], argc == 5 ? argv[4] : NULL);
     if (argc != 2) {
         fprintf(stderr, "usage: %s path/to/game.pdx\n", argv[0]);
         return EXIT_FAILURE;

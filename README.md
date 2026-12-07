@@ -25,15 +25,19 @@ The in-game menu offers Resume, Game Library, and Exit to Q2 Pod; C games get th
 
 ## Launch animation
 
-Opening a game first plays a short animation (`launch.q2la` beside the program, about 3 seconds). Any key or tap skips it; **Return** cancels the launch and stays in the library.
+Opening a game plays a launch animation, the way N64 inserts its cartridge: the library fades into a Playdate standing on the Q2 Pod theme's background (its colour, with a soft pool of its accent behind the console, in Light Mode too), the console goes from its menu through a loading screen, and its display then shows the game you picked, with the game's name written below in the theme's colours. The display shows the game's launcher card (`card.pdi` in the folder that `pdxinfo`'s `imagePath` names, or `launcher/`), or the game's name when it has none. It takes about 3.5 seconds; any key or tap skips to the end.
 
-To use your own, make a `.q2la` from a GIF and put it at `.emuhub/q2-playdate/launch.q2la`; it replaces the built-in one and survives updates:
+The console is `launch.q2la` beside the program, made from `assets/launch.gif` by `make launch-anim`: `tools/launch_anim.py` cuts the GIF's plain backdrop away (keeping the console's shadow), crops and scales it to stand above the name, and records where the console's display is and from which frame it shows the game's card.
+
+To use your own console, make a `.q2la` and put it at `.emuhub/q2-playdate/launch.q2la`, where it survives updates:
 
 ```sh
-python3 tools/launch_anim.py my-animation.gif launch.q2la
+python3 tools/launch_anim.py my-console.gif launch.q2la --screen X,Y,W,H --title-from N
 ```
 
-The GIF's top-left pixel is taken as its backdrop: the part that moves or differs from it is cropped and scaled to fit the 375 × 320 screen, and the rest is filled with that colour. An empty file named `.emuhub/q2-playdate/launch-off` turns the animation off. The built-in one is made from `assets/launch.gif` with `make launch-anim`.
+`--screen` is the console's display in the GIF in pixels, and `--title-from` the first frame on which the game's card replaces what the GIF shows (leave both out to play the GIF as it is). The tool needs Pillow and NumPy. An empty file named `.emuhub/q2-playdate/launch-off` turns the animation off.
+
+`q2-playdate --launch-preview Game.pdx outdir [launch.q2la]` writes the animation for a game as PPM files, named with how long each stays up (`Q2_POPUP` sets the theme).
 
 ## C games
 

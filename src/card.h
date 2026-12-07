@@ -21,6 +21,8 @@ enum {
 };
 
 int card_run(void);
+/* Headless: the launch animation for a bundle as PPM files (see card.c). */
+int card_launch_preview(const char *bundle, const char *outdir, const char *anim);
 /* Install the playdate API (graphics, display, runtime) on the
  * playdate table at the top of the stack. */
 void card_lua_init(lua_State *lua);

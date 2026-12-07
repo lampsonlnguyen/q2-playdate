@@ -126,6 +126,7 @@ check: all build/luac build/host/image-test build/host/launch-anim-test
 	python3 tests/video_smoke.py build/luac $(BUILD)/q2-playdate $(RUNNER)
 	python3 tests/sound_smoke.py build/luac $(BUILD)/q2-playdate $(RUNNER)
 	python3 tests/collision_smoke.py build/luac $(BUILD)/q2-playdate $(RUNNER)
+	python3 tests/launch_smoke.py $(BUILD)/q2-playdate assets/launch.q2la $(RUNNER)
 
 
 $(BUILD)/q2-playdate-itch: $(wildcard itch/*.go) itch/go.mod itch/go.sum
@@ -134,9 +135,9 @@ $(BUILD)/q2-playdate-itch: $(wildcard itch/*.go) itch/go.mod itch/go.sum
 	python3 tools/mark-nan2008.py $@
 
 .PHONY: launch-anim
-# Remake the launch animation from assets/launch.gif (needs Pillow).
+# Remake the launch animation from assets/launch.gif (needs Pillow and NumPy).
 launch-anim:
-	python3 tools/launch_anim.py assets/launch.gif assets/launch.q2la
+	python3 tools/launch_anim.py assets/launch.gif assets/launch.q2la --screen 85,194,185,150 --title-from 21
 
 .PHONY: check-itch
 check-itch:
