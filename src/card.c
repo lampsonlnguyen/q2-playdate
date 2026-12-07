@@ -1345,6 +1345,17 @@ static int helper_env(lua_State *lua)
     return 1;
 }
 
+/* Black pixels on the screen now (for Q2_DEBUG_SPRITES). */
+static int helper_screen_black(lua_State *lua)
+{
+    lua_Integer black = 0;
+    for (int y = 0; y < SOURCE_HEIGHT; y++)
+        for (int x = 0; x < SOURCE_WIDTH; x++)
+            black += logical[y][x] == 0;
+    lua_pushinteger(lua, black);
+    return 1;
+}
+
 static int helper_exit(lua_State *lua)
 {
     (void)lua;
@@ -1475,7 +1486,7 @@ void card_lua_init(lua_State *lua)
         {"pressed", helper_pressed}, {"released", helper_released},
         {"takeCrank", get_crank_change}, {"clock", helper_clock},
         {"unixTime", helper_unix_time}, {"zoneOffset", helper_zone_offset}, {"wait", helper_wait},
-        {"exitToLauncher", helper_exit}, {"box", helper_box}, {"env", helper_env},
+        {"exitToLauncher", helper_exit}, {"box", helper_box}, {"env", helper_env}, {"screenBlack", helper_screen_black},
         {NULL, NULL}
     };
     if (luaL_loadbuffer(lua, compat_lua, sizeof compat_lua - 1, "=q2-compat") == LUA_OK) {

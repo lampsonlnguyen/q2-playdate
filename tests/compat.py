@@ -141,7 +141,8 @@ def run_game(player, wrapper, bundle, out, name, frames):
         detail = "\n".join(lines[first:first + 14])
     else:
         detail = lines[-1] if lines else ""
-        listing = [l for l in lines if l.startswith("sprites at update") or l.startswith("  z=")]
+        listing = [l for l in lines if l.startswith("sprites at update") or l.startswith("  z=")
+                   or l.startswith("  dirty rects") or l.startswith("  black ")]
         if listing:
             detail += "\n" + "\n".join(listing[:42])
     if unimplemented:

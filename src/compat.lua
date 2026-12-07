@@ -78,6 +78,10 @@ end
 -- down, those pressed and released since the last frame, and the crank's
 -- turn in degrees since the last frame (not consumed).
 function pd._q2input(down, pressed, released, crank)
+  if native.env("Q2_DEBUG_SPRITES") and pd._q2frameDebug then
+    print("  black at the next frame " .. native.screenBlack())
+    pd._q2frameDebug = nil
+  end
   current = down
   if crank ~= 0 then
     crankAngle = (crankAngle + crank) % 360
@@ -1255,6 +1259,13 @@ function spritelib.update()
 
   local cx, cy, cw, ch = gfx.getScreenClipRect()
   local background = gfx.getBackgroundColor()
+  local debugging = debugAt and updates == debugAt
+  if debugging then
+    print(string.format("  dirty rects %d (first %s), black before %d, color %s, mode %s, clip %s,%s,%s,%s",
+      #dirty, dirty[1] and table.concat(dirty[1], ",") or "-", native.screenBlack(),
+      tostring(gfx.getColor()), tostring(gfx.getImageDrawMode()), tostring(cx), tostring(cy),
+      tostring(cw), tostring(ch)))
+  end
   for _, r in ipairs(dirty) do
     local rx, ry, rw, rh = intersectRect(r[1], r[2], r[3], r[4], 0, 0, SCREEN_W, SCREEN_H)
     if rx then
@@ -1293,6 +1304,10 @@ function spritelib.update()
         end
       end
     end
+  end
+  if debugging then
+    print("  black after drawing " .. native.screenBlack())
+    pd._q2frameDebug = true
   end
   dirty = {}
   gfx.setDrawOffset(ox, oy)
