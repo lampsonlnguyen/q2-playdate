@@ -1306,7 +1306,7 @@ function spritelib.update()
               s:draw(ix - sx, iy - sy, iw, ih)
               if debugging then
                 local _, _, dox, doy = native.target()
-                print(string.format("  drew %s at %d,%d clip %d,%d %dx%d offset %d,%d: black %d -> %d",
+                print(string.format("  drew %s at %s,%s clip %s,%s %sx%s offset %s,%s: black %s -> %s",
                   tostring(s.className or ""), sx, sy, kx, ky, kw, kh, dox, doy, before, native.screenBlack()))
               end
             end
