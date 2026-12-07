@@ -1186,10 +1186,29 @@ function spritelib:draw(x, y, w, h)
   end
 end
 
+-- Q2_DEBUG_SPRITES=N prints the display list at the Nth update.
+local debugAt = tonumber(native.env("Q2_DEBUG_SPRITES") or "")
+local updates = 0
+local function debugSprites(all)
+  local ox, oy = gfx.getDrawOffset()
+  print(string.format("sprites at update %d: %d, draw offset %d,%d, background %s, callback %s",
+                      updates, #all, ox, oy, tostring(gfx.getBackgroundColor()), tostring(backgroundCallback)))
+  for i, s in ipairs(all) do
+    if i > 40 then break end
+    local x, y, w, h = s:getBounds()
+    local img = imageOf(s)
+    print(string.format("  z=%s %s bounds %.0f,%.0f %.0fx%.0f visible=%s image=%s map=%s ido=%s draw=%s",
+      tostring(s._q2z), tostring(s.className or ""), x, y, w, h, tostring(not s._q2hidden),
+      img and (img.width .. "x" .. img.height) or "nil", tostring(s._q2map ~= nil),
+      tostring(s._q2ido), tostring(s.draw == spritelib.draw)))
+  end
+end
+
 local updating = false
 function spritelib.update()
   if updating then return end
   updating = true
+  updates = updates + 1
   local all = spritelib.getAllSprites()
   for i = 1, #all do
     local s = all[i]
@@ -1201,6 +1220,7 @@ function spritelib.update()
     if za ~= zb then return za < zb end
     return (a._q2seq or 0) < (b._q2seq or 0)
   end)
+  if debugAt and updates == debugAt then debugSprites(all) end
 
   local ox, oy = gfx.getDrawOffset()
   local now = setmetatable({}, {__mode = "k"})

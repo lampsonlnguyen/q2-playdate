@@ -1332,6 +1332,19 @@ static int helper_box(lua_State *lua)
     return 1;
 }
 
+/* Test switches for the compatibility report (Q2_DEBUG_...). */
+static int helper_env(lua_State *lua)
+{
+    const char *name = luaL_checkstring(lua, 1);
+    if (strncmp(name, "Q2_DEBUG_", 9) != 0)
+        return 0;
+    const char *value = getenv(name);
+    if (!value)
+        return 0;
+    lua_pushstring(lua, value);
+    return 1;
+}
+
 static int helper_exit(lua_State *lua)
 {
     (void)lua;
@@ -1462,7 +1475,7 @@ void card_lua_init(lua_State *lua)
         {"pressed", helper_pressed}, {"released", helper_released},
         {"takeCrank", get_crank_change}, {"clock", helper_clock},
         {"unixTime", helper_unix_time}, {"zoneOffset", helper_zone_offset}, {"wait", helper_wait},
-        {"exitToLauncher", helper_exit}, {"box", helper_box},
+        {"exitToLauncher", helper_exit}, {"box", helper_box}, {"env", helper_env},
         {NULL, NULL}
     };
     if (luaL_loadbuffer(lua, compat_lua, sizeof compat_lua - 1, "=q2-compat") == LUA_OK) {

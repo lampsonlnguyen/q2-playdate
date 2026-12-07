@@ -124,7 +124,8 @@ def run_game(player, wrapper, bundle, out, name, frames):
     card = out / "card" / name
     card.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, Q2_CARD_ROOT=str(card), Q2_FRAMES=str(frames), Q2_CRANK="4",
-               Q2_BUTTONS=button_script(frames), Q2_FRAME_OUT=str(frame), Q2_FRAME_EVERY="100")
+               Q2_BUTTONS=button_script(frames), Q2_FRAME_OUT=str(frame), Q2_FRAME_EVERY="100",
+               Q2_DEBUG_SPRITES="300")
     try:
         run = subprocess.run([*wrapper, player, str(bundle)], env=env, capture_output=True,
                              text=True, timeout=300)
@@ -140,6 +141,9 @@ def run_game(player, wrapper, bundle, out, name, frames):
         detail = "\n".join(lines[first:first + 14])
     else:
         detail = lines[-1] if lines else ""
+        listing = [l for l in lines if l.startswith("sprites at update") or l.startswith("  z=")]
+        if listing:
+            detail += "\n" + "\n".join(listing[:42])
     if unimplemented:
         detail += "\nunimplemented: " + ", ".join(unimplemented)
     ratio = blank_ratio(frame) if frame.exists() else None
