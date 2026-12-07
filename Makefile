@@ -131,6 +131,7 @@ check: all build/luac build/host/image-test build/host/launch-anim-test
 	python3 tests/sound_smoke.py build/luac $(BUILD)/q2-playdate $(RUNNER)
 	python3 tests/collision_smoke.py build/luac $(BUILD)/q2-playdate $(RUNNER)
 	python3 tests/input_smoke.py build/luac $(BUILD)/q2-playdate $(RUNNER)
+	python3 tests/sprite_smoke.py build/luac $(BUILD)/q2-playdate $(RUNNER)
 	python3 tests/launch_smoke.py $(BUILD)/q2-playdate assets/launch.q2la $(RUNNER)
 
 

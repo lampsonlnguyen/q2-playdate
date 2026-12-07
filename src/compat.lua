@@ -1260,10 +1260,10 @@ function spritelib.update()
     if rx then
       gfx.setDrawOffset(0, 0)
       gfx.setScreenClipRect(rx, ry, rw, rh)
+      -- Sprites draw with the game's graphics state (colour, draw mode,
+      -- line width...): only the offset and clip are the sprite system's.
       if backgroundCallback then
-        gfx.pushContext()
         backgroundCallback(rx, ry, rw, rh)
-        gfx.popContext()
         gfx.setDrawOffset(0, 0)
         gfx.setScreenClipRect(rx, ry, rw, rh)
       elseif background ~= gfx.kColorClear then
@@ -1285,11 +1285,9 @@ function spritelib.update()
               kx, ky, kw, kh = intersectRect(kx, ky, kw, kh, c[1] + sx, c[2] + sy, c[3], c[4])
             end
             if kx then
-              gfx.pushContext()
               gfx.setDrawOffset(sx, sy)
               gfx.setScreenClipRect(kx, ky, kw, kh)
               s:draw(ix - sx, iy - sy, iw, ih)
-              gfx.popContext()
             end
           end
         end
