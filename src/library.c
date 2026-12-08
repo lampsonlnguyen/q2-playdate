@@ -466,11 +466,14 @@ void library_draw(uint32_t *view, const Picker *picker, const LibraryState *stat
         text(view, where, VIEW_W / 2, ty + 48, theme.text, 72, 1, 0);
     }
 
-    /* Hints. */
-    int hx = 14;
-    hint(view, &hx, VIEW_H - 28, "Wheel", "Choose");
-    hint(view, &hx, VIEW_H - 28, "Centre", "Play");
-    hint(view, &hx, VIEW_H - 28, "Play/Pause", "Get Games");
+    /* Keep the launcher footer inside the rounded panel's safe area.
+     * Two centered lines avoid clipping long hardware-button hints. */
+    int hx = (VIEW_W - (text_width("Wheel", 72) + text_width("Choose", 72) +
+                       text_width("Centre", 72) + text_width("Play", 72) + 48)) / 2;
+    hint(view, &hx, VIEW_H - 56, "Wheel", "Choose");
+    hint(view, &hx, VIEW_H - 56, "Centre", "Play");
+    hx = (VIEW_W - (text_width("Play/Pause", 72) + text_width("Get Games", 72) + 17)) / 2;
+    hint(view, &hx, VIEW_H - 32, "Play/Pause", "Get Games");
 }
 
 int library_hit_card(int x, int y)
