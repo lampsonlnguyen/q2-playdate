@@ -488,7 +488,7 @@ int library_hit_card(int x, int y)
 
 static const char *const menu_labels[] = {"Resume", "Game Library", "Exit to Q2 Pod"};
 
-int library_menu_rows(int game_items) { return 3 + (game_items > 3 ? 3 : game_items); }
+int library_menu_rows(int game_items) { return 3 + (game_items > 5 ? 5 : game_items); }
 
 void library_draw_menu(uint32_t *view, const LibraryState *state, const char *game,
                        char items[][32], int game_items)
@@ -707,13 +707,16 @@ void library_draw_controls(uint32_t *view, const ControlsView *c)
 {
     ensure_theme();
     memcpy(view, backdrop, sizeof backdrop);
+    int gw=c->game_width?c->game_width:CTRL_GAME_W;
+    int gh=c->game_height?c->game_height:CTRL_GAME_H;
+    int gx=(VIEW_W-gw)/2;
     /* the picture's bezel */
-    round_rect(view, CTRL_GAME_X - 6 + 2, c->game_top - 6 + 4, CTRL_GAME_W + 12, CTRL_GAME_H + 12, 10,
+    round_rect(view, gx - 6 + 2, c->game_top - 6 + 4, gw + 12, gh + 12, 10,
                0x000000, theme.light ? 40 : 80);
-    round_rect(view, CTRL_GAME_X - 6, c->game_top - 6, CTRL_GAME_W + 12, CTRL_GAME_H + 12, 10, BEZEL, 255);
+    round_rect(view, gx - 6, c->game_top - 6, gw + 12, gh + 12, 10, BEZEL, 255);
     if (!c->touch) {
         text(view, "Controller:  Menu pauses  -  right stick or triggers crank", VIEW_W / 2,
-             c->game_top + CTRL_GAME_H + 22, theme.text, 70, 1, VIEW_W - 20);
+             c->game_top + gh + 22, theme.text, 70, 1, VIEW_W - 20);
         return;
     }
     uint32_t body = theme.light ? launch_mix(theme.box, 0x000000, 40) : launch_mix(theme.box, 0xffffff, 46);
