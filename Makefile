@@ -167,7 +167,7 @@ $(SDK_PDC):
 	mv "$@.tmp" "$@"
 	rm -f "$@.tar.gz"
 
-card: $(BUILD)/q2-playdate $(BUILD)/q2-playdate-itch $(PDC_DEP) icon.png icon-40.png pane.png assets/launch.q2la
+card: $(BUILD)/q2-playdate $(BUILD)/q2-playdate-itch icon.png icon-40.png pane.png assets/launch.q2la
 	@test -n "$(Q2_SYSROOT)" || { echo "card needs the Q2 build: set Q2_SYSROOT (tools/q2-sysroot.sh)"; exit 1; }
 	llvm-readelf -h $< | grep -q 'Machine:.*MIPS'
 	llvm-readelf -h $< | grep -q nan2008
@@ -183,9 +183,7 @@ card: $(BUILD)/q2-playdate $(BUILD)/q2-playdate-itch $(PDC_DEP) icon.png icon-40
 	cp $(UNICORN_SRC)/COPYING.LGPL2 $(BUILD)/card/.playdate/Unicorn-COPYING.LGPL2.txt
 	cp $(UNICORN_SRC)/COPYING_GLIB $(BUILD)/card/.playdate/Unicorn-COPYING_GLIB.txt
 	cp licenses/DejaVu-LICENSE.txt $(BUILD)/card/.playdate/
-	"$(PDC)" demo $(BUILD)/card/.playdate/demo.pdx
-	"$(PDC)" demos/save-tone $(BUILD)/card/.playdate/games/Save-and-Tone.pdx
-	cd $(BUILD)/card && rm -f ../q2-playdate-card.zip && zip -q -r ../q2-playdate-card.zip .playdate/q2app .playdate/icon.png .playdate/icon-40.png .playdate/pane.png .playdate/launch.q2la .playdate/q2-playdate .playdate/q2-playdate-itch .playdate/itch-ca.pem .playdate/NOTICE .playdate/NextUI-Itchio-Pak-LICENSE .playdate/COPYING .playdate/Go-license.txt .playdate/x-net-license.txt .playdate/LICENSE .playdate/Lua-license.html .playdate/TinyALSA-license.txt .playdate/Unicorn-COPYING.txt .playdate/Unicorn-COPYING.LGPL2.txt .playdate/Unicorn-COPYING_GLIB.txt .playdate/DejaVu-LICENSE.txt .playdate/demo.pdx .playdate/games/
+	cd $(BUILD)/card && rm -f ../q2-playdate-card.zip && zip -q -r ../q2-playdate-card.zip .playdate/q2app .playdate/icon.png .playdate/icon-40.png .playdate/pane.png .playdate/launch.q2la .playdate/q2-playdate .playdate/q2-playdate-itch .playdate/itch-ca.pem .playdate/NOTICE .playdate/NextUI-Itchio-Pak-LICENSE .playdate/COPYING .playdate/Go-license.txt .playdate/x-net-license.txt .playdate/LICENSE .playdate/Lua-license.html .playdate/TinyALSA-license.txt .playdate/Unicorn-COPYING.txt .playdate/Unicorn-COPYING.LGPL2.txt .playdate/Unicorn-COPYING_GLIB.txt .playdate/DejaVu-LICENSE.txt
 
 .PHONY: native-probe check-native
 native-probe: $(BUILD)/native-probe $(BUILD)/native.pdx/pdex.bin
