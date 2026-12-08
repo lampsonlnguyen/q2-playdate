@@ -1632,32 +1632,45 @@ typedef struct {
     int can_pan;
 } Display;
 
-/* Exact area resampling for the 5:4 source-to-output ratio.
- * Each destination pixel covers five quarter-source-pixel units per
- * axis. At this ratio the footprint spans at most two source pixels.
- * Preserve thin strokes and dither coverage instead of sampling only
- * at the destination centre. Integer weights keep the hot path cheap. */
-_Static_assert(SOURCE_WIDTH * 4 == GAME_WIDTH * 5 &&
-               SOURCE_HEIGHT * 4 == GAME_HEIGHT * 5,
-               "Area scaler requires a 5:4 source-to-output ratio");
-typedef struct {
-    uint16_t pixel, weight;
-} ScaleSample;
-
-static ScaleSample scale_cols[GAME_WIDTH], scale_rows[GAME_HEIGHT];
+#include "display_scale.h"
+static int filter_mode = FILTER_AREA, maximum_size = 1;
+static int game_width = 375, game_height = 225;
+static int source_step = 1;
+static ScaleSample scale_cols[375], scale_rows[225];
 static int scale_ready;
-
-static void init_scale_samples(void)
+static const char *const filter_names[] = {"Area","Auto","Integer","Sharp bilinear","Nearest"};
+static void load_display_settings(void)
 {
-    for (int i = 0; i < GAME_WIDTH; i++) {
-        scale_cols[i].pixel = i * 5 / 4;
-        scale_cols[i].weight = 4 - (i * 5 % 4);
+    FILE *f = fopen(DATA_ROOT "/display.cfg", "r");
+    int mode, size;
+    if (f) {
+        if (fscanf(f,"%d %d",&mode,&size)==2 && mode>=0 && mode<FILTER_COUNT && (size==0 || size==1))
+            filter_mode=mode, maximum_size=size;
+        fclose(f);
     }
-    for (int i = 0; i < GAME_HEIGHT; i++) {
-        scale_rows[i].pixel = i * 5 / 4;
-        scale_rows[i].weight = 4 - (i * 5 % 4);
-    }
-    scale_ready = 1;
+}
+static void save_display_settings(void)
+{
+    FILE *f=fopen(DATA_ROOT "/display.cfg.tmp","w");
+    if(!f) return;
+    int ok=fprintf(f,"%d %d\n",filter_mode,maximum_size)>0;
+    if(fclose(f)) ok=0;
+    if(ok) rename(DATA_ROOT "/display.cfg.tmp",DATA_ROOT "/display.cfg");
+}
+static void configure_scale(void)
+{
+    int logical_scale = native_game_running() ? 1 : display_scale;
+    /* Only use exact logical grids that divide both source dimensions. */
+    if (SOURCE_WIDTH % logical_scale || SOURCE_HEIGHT % logical_scale) logical_scale=1;
+    int width=scale_width(maximum_size?375:320,logical_scale,filter_mode);
+    int step=(filter_mode==FILTER_AUTO || filter_mode==FILTER_INTEGER) &&
+             width>=SOURCE_WIDTH/logical_scale && width%(SOURCE_WIDTH/logical_scale)==0 ? logical_scale:1;
+    if(scale_ready && game_width==width && source_step==step) return;
+    game_width=width; game_height=width*3/5; source_step=step;
+    int sw=SOURCE_WIDTH/step, sh=SOURCE_HEIGHT/step;
+    for(int i=0;i<game_width;i++) scale_cols[i]=scale_axis(i,sw,game_width,filter_mode);
+    for(int i=0;i<game_height;i++) scale_rows[i]=scale_axis(i,sh,game_height,filter_mode);
+    scale_ready=1;
 }
 
 /* In a game: the touch controls round the picture (src/library.c), and
@@ -1670,7 +1683,7 @@ static void update_controls(void)
 {
     static ControlsView drawn;
     static int ready;
-    ControlsView now = {.touch = !pad_in_use, .game_top = pad_in_use ? CTRL_TOP_PAD : CTRL_TOP_TOUCH,
+    ControlsView now = {.touch = !pad_in_use, .game_top = pad_in_use ? (VIEW_H-game_height)/2 : 0, .game_width=game_width, .game_height=game_height,
                         .held = HELD(), .crank = floor(crank_shown / 3) * 3, .menu_down = menu_down};
     if (!now.touch)
         now.held = 0, now.crank = 0;
@@ -1686,20 +1699,17 @@ static uint32_t screen_color(uint8_t picture[SOURCE_HEIGHT][SOURCE_WIDTH],
                              int x, int y, int game)
 {
     int vx = x;
-    int top = game ? game_top : GAME_TOP;
-    x -= GAME_LEFT;
-    if (x >= 0 && x < GAME_WIDTH && y >= top && y < top + GAME_HEIGHT) {
-        if (!scale_ready)
-            init_scale_samples();
-        ScaleSample col = scale_cols[x], row = scale_rows[y - top];
-        const uint8_t *top = picture[row.pixel], *bottom = picture[row.pixel + 1];
-        unsigned upper = top[col.pixel] * col.weight +
-                         top[col.pixel + 1] * (5u - col.weight);
-        unsigned lower = bottom[col.pixel] * col.weight +
-                         bottom[col.pixel + 1] * (5u - col.weight);
-        unsigned ink = upper * row.weight + lower * (5u - row.weight);
-        unsigned grey = 255 - ((ink * 255 + 12) / 25);
-        return grey * 0x010101u;
+    int top = game ? game_top : (VIEW_H-game_height)/2;
+    x -= (VIEW_W-game_width)/2;
+    if (x >= 0 && x < game_width && y >= top && y < top + game_height) {
+        ScaleSample col=scale_cols[x], row=scale_rows[y-top];
+        int sx=col.pixel*source_step, sy=row.pixel*source_step;
+        int nx=sx+source_step<SOURCE_WIDTH?sx+source_step:sx;
+        int ny=sy+source_step<SOURCE_HEIGHT?sy+source_step:sy;
+        /* Strict integer reduction averages a 2x2 source footprint. */
+        unsigned ink=scale_ink(picture[sy][sx],picture[sy][nx],picture[ny][sx],picture[ny][nx],col,row);
+        unsigned grey=255-ink;
+        return grey*0x010101u;
     }
     if (game)
         return controls_view[y * VIEW_W + vx];
@@ -1749,6 +1759,7 @@ static void display_paint(Display *display, uint32_t (*color)(void *, int, int),
 
 static void display_frame(Display *display, uint8_t picture[SOURCE_HEIGHT][SOURCE_WIDTH], int game)
 {
+    configure_scale();
     if (game)
         update_controls();
     FrameSource source = {picture, game};
@@ -2244,6 +2255,7 @@ static double sq(double v) { return v * v; }
 
 static int control_at(int x, int y)
 {
+    if(y<game_top+game_height) return TOUCH_NONE;
     if (sq(x - CTRL_PAD_X) + sq(y - CTRL_PAD_Y) <= sq(CTRL_PAD_R + 10))
         return TOUCH_DPAD;
     if (sq(x - CTRL_A_X) + sq(y - CTRL_A_Y) <= sq(CTRL_BTN_R + 10))
@@ -2370,8 +2382,16 @@ static int game_menu_items(lua_State *lua, char labels[3][32])
     return items;
 }
 
+static int display_menu_items(lua_State *lua, char labels[5][32])
+{
+    snprintf(labels[0],32,"Filter: %s",filter_names[filter_mode]);
+    snprintf(labels[1],32,"Size: %s",maximum_size?"Maximum":"Standard");
+    return 2+game_menu_items(lua,labels+2);
+}
+
 static int run_library(int fd, Display *display)
 {
+    load_display_settings();
     static uint32_t view[VIEW_W * VIEW_H];
     LibraryState shelf = {0};
     char game_name[128] = "";
@@ -2446,8 +2466,8 @@ static int run_library(int fd, Display *display)
         }
         int playing = lua || native_game_running();
         if (!playing || menu) {
-            char labels[3][32];
-            int items = menu ? game_menu_items(lua, labels) : 0;
+            char labels[5][32];
+            int items = menu ? display_menu_items(lua, labels) : 0;
             int moving = !menu && !error[0] && library_animate(&shelf, &picker);
             /* Repaint only when something on screen changed: a full
              * frame is ~120k pixels through the portrait rotation. */
@@ -2563,8 +2583,8 @@ static int run_library(int fd, Display *display)
                 if (playing && !menu) {
                     add_crank(-value * 1.8);
                 } else if (menu) {
-                    char unused[3][32];
-                    int rows = library_menu_rows(game_menu_items(lua, unused));
+                    char unused[5][32];
+                    int rows = library_menu_rows(display_menu_items(lua, unused));
                     wheel -= value;
                     while (wheel >= 26 || wheel <= -26) {
                         int direction = wheel > 0 ? 1 : -1;
@@ -2610,8 +2630,8 @@ static int run_library(int fd, Display *display)
                     if (value == CENTRE_KEY)
                         pick_row = shelf.menu_row;
                     if (bit == LEFT || bit == RIGHT) {
-                        char unused[3][32];
-                        int rows = library_menu_rows(game_menu_items(lua, unused));
+                        char unused[5][32];
+                        int rows = library_menu_rows(display_menu_items(lua, unused));
                         shelf.menu_row += bit == LEFT ? -1 : 1;
                         if (shelf.menu_row < 0)
                             shelf.menu_row = 0;
@@ -2648,8 +2668,8 @@ static int run_library(int fd, Display *display)
                 if (error[0]) {
                     error[0] = '\0';
                 } else if (menu) {
-                    char unused[3][32];
-                    int row = library_hit_menu(value, axis, library_menu_rows(game_menu_items(lua, unused)));
+                    char unused[5][32];
+                    int row = library_hit_menu(value, axis, library_menu_rows(display_menu_items(lua, unused)));
                     if (row >= 0)
                         pick_row = row;
                 } else if (dx < -30 || dx > 30) {
@@ -2678,13 +2698,19 @@ static int run_library(int fd, Display *display)
                 library = 1;
             } else if (pick_row == 2) {
                 quit = 1;
+            } else if (pick_row == 3 || pick_row == 4) {
+                if(pick_row==3) filter_mode=(filter_mode+1)%FILTER_COUNT;
+                else maximum_size=!maximum_size;
+                scale_ready=0;
+                save_display_settings();
+                shown=0;
             } else {
                 menu = 0;
                 native_game_pause(0);
-                if (pick_row >= 3 && native_game_running())
-                    native_game_menu_select(pick_row - 3);
-                else if (pick_row >= 3 && lua)
-                    lua_menu_select(lua, pick_row - 3);
+                if (pick_row >= 5 && native_game_running())
+                    native_game_menu_select(pick_row - 5);
+                else if (pick_row >= 5 && lua)
+                    lua_menu_select(lua, pick_row - 5);
                 playdate_callback(lua, "gameWillResume");
             }
         }

@@ -466,11 +466,14 @@ void library_draw(uint32_t *view, const Picker *picker, const LibraryState *stat
         text(view, where, VIEW_W / 2, ty + 48, theme.text, 72, 1, 0);
     }
 
-    /* Hints. */
-    int hx = 14;
-    hint(view, &hx, VIEW_H - 28, "Wheel", "Choose");
-    hint(view, &hx, VIEW_H - 28, "Centre", "Play");
-    hint(view, &hx, VIEW_H - 28, "Play/Pause", "Get Games");
+    /* Keep the launcher footer inside the rounded panel's safe area.
+     * Two centered lines avoid clipping long hardware-button hints. */
+    int hx = (VIEW_W - (text_width("Wheel", 72) + text_width("Choose", 72) +
+                       text_width("Centre", 72) + text_width("Play", 72) + 48)) / 2;
+    hint(view, &hx, VIEW_H - 56, "Wheel", "Choose");
+    hint(view, &hx, VIEW_H - 56, "Centre", "Play");
+    hx = (VIEW_W - (text_width("Play/Pause", 72) + text_width("Get Games", 72) + 17)) / 2;
+    hint(view, &hx, VIEW_H - 32, "Play/Pause", "Get Games");
 }
 
 int library_hit_card(int x, int y)
@@ -488,7 +491,7 @@ int library_hit_card(int x, int y)
 
 static const char *const menu_labels[] = {"Resume", "Game Library", "Exit to Q2 Pod"};
 
-int library_menu_rows(int game_items) { return 3 + (game_items > 3 ? 3 : game_items); }
+int library_menu_rows(int game_items) { return 3 + (game_items > 5 ? 5 : game_items); }
 
 void library_draw_menu(uint32_t *view, const LibraryState *state, const char *game,
                        char items[][32], int game_items)
@@ -707,13 +710,16 @@ void library_draw_controls(uint32_t *view, const ControlsView *c)
 {
     ensure_theme();
     memcpy(view, backdrop, sizeof backdrop);
+    int gw=c->game_width?c->game_width:CTRL_GAME_W;
+    int gh=c->game_height?c->game_height:CTRL_GAME_H;
+    int gx=(VIEW_W-gw)/2;
     /* the picture's bezel */
-    round_rect(view, CTRL_GAME_X - 6 + 2, c->game_top - 6 + 4, CTRL_GAME_W + 12, CTRL_GAME_H + 12, 10,
+    round_rect(view, gx - 6 + 2, c->game_top - 6 + 4, gw + 12, gh + 12, 10,
                0x000000, theme.light ? 40 : 80);
-    round_rect(view, CTRL_GAME_X - 6, c->game_top - 6, CTRL_GAME_W + 12, CTRL_GAME_H + 12, 10, BEZEL, 255);
+    round_rect(view, gx - 6, c->game_top - 6, gw + 12, gh + 12, 10, BEZEL, 255);
     if (!c->touch) {
         text(view, "Controller:  Menu pauses  -  right stick or triggers crank", VIEW_W / 2,
-             c->game_top + CTRL_GAME_H + 22, theme.text, 70, 1, VIEW_W - 20);
+             c->game_top + gh + 22, theme.text, 70, 1, VIEW_W - 20);
         return;
     }
     uint32_t body = theme.light ? launch_mix(theme.box, 0x000000, 40) : launch_mix(theme.box, 0xffffff, 46);

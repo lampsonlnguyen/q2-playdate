@@ -102,7 +102,7 @@ build/collisions_lua.h: src/collisions.lua tools/embed_lua.py
 NATIVE_SOURCES := src/native.c src/native_table.c src/native_api.c src/native_gfx.c src/native_sprite.c src/native_sound.c src/native_lua.c src/native_json.c
 NATIVE_HEADERS := src/native.h src/native_api.h src/native_table.h src/native_lua.h src/video.h
 
-$(BUILD)/q2-playdate: src/runner.c src/card.c src/card.h src/bundle.h src/file.c src/file.h src/image.c src/image.h src/system_font.c src/picker.c src/picker.h src/video.c src/video.h src/lua_sound.c src/sound.h src/runtime.c src/runtime.h src/itch.c src/itch.h src/launch_anim.c src/launch_anim.h src/library.c src/library.h src/pad.c src/pad.h $(NATIVE_SOURCES) $(NATIVE_HEADERS) build/json_lua.h build/collisions_lua.h build/compat_lua.h src/compat.lua Makefile $(LUA_DIR)/.pinned $(TINYALSA_DIR)/.pinned $(MINIMP3_DIR)/.pinned $(UNICORN_BUILD)/.built $(Q2_DEPS)
+$(BUILD)/q2-playdate: src/runner.c src/card.c src/card.h src/display_scale.h src/bundle.h src/file.c src/file.h src/image.c src/image.h src/system_font.c src/picker.c src/picker.h src/video.c src/video.h src/lua_sound.c src/sound.h src/runtime.c src/runtime.h src/itch.c src/itch.h src/launch_anim.c src/launch_anim.h src/library.c src/library.h src/pad.c src/pad.h $(NATIVE_SOURCES) $(NATIVE_HEADERS) build/json_lua.h build/collisions_lua.h build/compat_lua.h src/compat.lua Makefile $(LUA_DIR)/.pinned $(TINYALSA_DIR)/.pinned $(MINIMP3_DIR)/.pinned $(UNICORN_BUILD)/.built $(Q2_DEPS)
 	mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) $(Q2_CPPFLAGS) $(CFLAGS) -DQ2_BUILD_ID='"$(BUILD_ID)"' -Ibuild -I$(LUA_DIR) -I$(TINYALSA_DIR)/include -I$(UNICORN_SRC)/include -I$(MINIMP3_DIR) $(LDFLAGS) -o $@ src/runner.c src/card.c src/file.c src/image.c src/system_font.c src/picker.c src/video.c src/lua_sound.c src/runtime.c src/itch.c src/launch_anim.c src/library.c src/pad.c $(NATIVE_SOURCES) $(TINYALSA_SOURCES) $(LUA_SOURCES) \
 		-Wl,--start-group $(UNICORN_LIBS) -Wl,--end-group -lm -lz -pthread $(UNICORN_EXTRA_LIBS)
@@ -118,7 +118,12 @@ build/host/launch-anim-test: tests/launch_anim_test.c src/launch_anim.c src/laun
 	mkdir -p build/host
 	$(HOST_CC) $(CFLAGS) -Isrc -o $@ tests/launch_anim_test.c src/launch_anim.c -lz
 
-check: all build/luac build/host/image-test build/host/launch-anim-test
+build/host/display-scale-test: tests/display_scale_test.c src/display_scale.h
+	mkdir -p build/host
+	$(HOST_CC) $(CFLAGS) -Isrc -o $@ $<
+
+check: build/host/display-scale-test all build/luac build/host/image-test build/host/launch-anim-test
+	build/host/display-scale-test
 	build/host/launch-anim-test assets/launch.q2la
 	python3 tests/smoke.py build/luac $(BUILD)/q2-playdate $(RUNNER)
 	python3 tests/image_check.py build/host/image-test
@@ -162,7 +167,7 @@ $(SDK_PDC):
 	mv "$@.tmp" "$@"
 	rm -f "$@.tar.gz"
 
-card: $(BUILD)/q2-playdate $(BUILD)/q2-playdate-itch $(PDC_DEP) icon.png icon-40.png pane.png assets/launch.q2la
+card: $(BUILD)/q2-playdate $(BUILD)/q2-playdate-itch icon.png icon-40.png pane.png assets/launch.q2la
 	@test -n "$(Q2_SYSROOT)" || { echo "card needs the Q2 build: set Q2_SYSROOT (tools/q2-sysroot.sh)"; exit 1; }
 	llvm-readelf -h $< | grep -q 'Machine:.*MIPS'
 	llvm-readelf -h $< | grep -q nan2008
@@ -178,9 +183,7 @@ card: $(BUILD)/q2-playdate $(BUILD)/q2-playdate-itch $(PDC_DEP) icon.png icon-40
 	cp $(UNICORN_SRC)/COPYING.LGPL2 $(BUILD)/card/.playdate/Unicorn-COPYING.LGPL2.txt
 	cp $(UNICORN_SRC)/COPYING_GLIB $(BUILD)/card/.playdate/Unicorn-COPYING_GLIB.txt
 	cp licenses/DejaVu-LICENSE.txt $(BUILD)/card/.playdate/
-	"$(PDC)" demo $(BUILD)/card/.playdate/demo.pdx
-	"$(PDC)" demos/save-tone $(BUILD)/card/.playdate/games/Save-and-Tone.pdx
-	cd $(BUILD)/card && rm -f ../q2-playdate-card.zip && zip -q -r ../q2-playdate-card.zip .playdate/q2app .playdate/icon.png .playdate/icon-40.png .playdate/pane.png .playdate/launch.q2la .playdate/q2-playdate .playdate/q2-playdate-itch .playdate/itch-ca.pem .playdate/NOTICE .playdate/NextUI-Itchio-Pak-LICENSE .playdate/COPYING .playdate/Go-license.txt .playdate/x-net-license.txt .playdate/LICENSE .playdate/Lua-license.html .playdate/TinyALSA-license.txt .playdate/Unicorn-COPYING.txt .playdate/Unicorn-COPYING.LGPL2.txt .playdate/Unicorn-COPYING_GLIB.txt .playdate/DejaVu-LICENSE.txt .playdate/demo.pdx .playdate/games/
+	cd $(BUILD)/card && rm -f ../q2-playdate-card.zip && zip -q -r ../q2-playdate-card.zip .playdate/q2app .playdate/icon.png .playdate/icon-40.png .playdate/pane.png .playdate/launch.q2la .playdate/q2-playdate .playdate/q2-playdate-itch .playdate/itch-ca.pem .playdate/NOTICE .playdate/NextUI-Itchio-Pak-LICENSE .playdate/COPYING .playdate/Go-license.txt .playdate/x-net-license.txt .playdate/LICENSE .playdate/Lua-license.html .playdate/TinyALSA-license.txt .playdate/Unicorn-COPYING.txt .playdate/Unicorn-COPYING.LGPL2.txt .playdate/Unicorn-COPYING_GLIB.txt .playdate/DejaVu-LICENSE.txt
 
 .PHONY: native-probe check-native
 native-probe: $(BUILD)/native-probe $(BUILD)/native.pdx/pdex.bin
