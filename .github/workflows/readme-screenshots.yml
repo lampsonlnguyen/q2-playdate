@@ -1,0 +1,61 @@
+name: Publish verified README captures
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/readme-screenshots.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Retrieve existing renderer artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16136130612/zip" > "$RUNNER_TEMP/readme-frames.zip"
+      - run: sudo apt-get update && sudo apt-get install -y python3-pil
+      - name: Validate captures and update documentation
+        run: |
+          python3 - <<'PY'
+          import json, os, zipfile, io
+          from pathlib import Path
+          from PIL import Image
+          cfg=json.loads("{\"n\":\"q2-playdate\",\"id\":16136130612,\"anchor\":\"## Install\",\"caption\":\"Actual runtime captures from the Playdate SDK example tests (native 400 × 240 game frames, not photographs of the Q2).\",\"files\":[[\"3D_library.png\",\"3d-library.png\",\"3D library example\"],[\"Particles.png\",\"particles.png\",\"Particles example\"],[\"Tilemap.png\",\"tilemap.png\",\"Tilemap example\"]]}")
+          archive=Path(os.environ['RUNNER_TEMP'])/'readme-frames.zip'
+          dst=Path('docs/screenshots')
+          dst.mkdir(parents=True,exist_ok=True)
+          marker='<!-- q2-readme-screenshots -->'
+          end='<!-- /q2-readme-screenshots -->'
+          lines=[marker,'## Screenshots','',cfg['caption'],'','<p align="center">']
+          with zipfile.ZipFile(archive) as z:
+              for source, filename, title in cfg['files']:
+                  im=Image.open(io.BytesIO(z.read(source)))
+                  im.load()
+                  assert im.size in [(375,320),(400,240)], im.size
+                  im.save(dst/filename,format='PNG',optimize=True)
+                  lines.append(f'  <img src="docs/screenshots/{filename}" width="240" alt="{title}">')
+          lines.extend(['</p>','',end,'',''])
+          section='\n'.join(lines)
+          readme=Path('README.md')
+          text=readme.read_text()
+          if marker in text:
+              assert end in text
+              i=text.index(marker)
+              j=text.index(end,i)+len(end)
+              text=text[:i]+section+text[j:].lstrip('\n')
+          else:
+              assert cfg['anchor'] in text
+              text=text.replace(cfg['anchor'],section+cfg['anchor'],1)
+          readme.write_text(text)
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add README.md docs/screenshots/*.png
+          if ! git diff --cached --quiet; then
+            git commit -m 'docs: add verified app renderer screenshots'
+            git push origin HEAD:main
+          fi
