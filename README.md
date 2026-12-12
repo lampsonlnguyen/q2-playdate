@@ -6,6 +6,19 @@ A Playdate player for the Shanling Q2 running Q2 Pod. It runs unpacked, unencryp
 
 **Status:** C games and Lua+C games run in desktop and MIPS emulation, including the Playdate SDK's C examples (Hello World, Life, Sprite Game, Sprite Collisions, Tilemap, bach.mid, JSON, networking, and the Lua+C 3D library, Array, Particles and Exposure). Physical Q2 testing of this build is pending: frame times for C games on the Q2's CPU are not measured yet. Earlier builds did not start on the Q2: they were static legacy-NaN binaries, which the X2000's kernel will not run. The card is now built for the Q2's nan2008/FP64 glibc like other Q2 Pod apps.
 
+<!-- q2-readme-screenshots -->
+## Screenshots
+
+Actual runtime captures from the Playdate SDK example tests (native 400 × 240 game frames, not photographs of the Q2).
+
+<p align="center">
+  <img src="docs/screenshots/3d-library.png" width="240" alt="3D library example">
+  <img src="docs/screenshots/particles.png" width="240" alt="Particles example">
+  <img src="docs/screenshots/tilemap.png" width="240" alt="Tilemap example">
+</p>
+
+<!-- /q2-readme-screenshots -->
+
 ## Install
 
 Download `q2-playdate-card.zip` from the latest successful **Build Q2 Playdate** run (or a release) and extract it to the microSD root, keeping the hidden `.playdate` folder. In Q2 Pod, open **Library → Games → Q2 Playdate**. Copy unpacked games to `.emuhub/ROMs/playdate/<title>.pdx/` and reopen the app to refresh the library. The built-in Crank Demo is always the first card. On first card launch, legacy game bundles and save trees are copied into the shared library and persistent data folder without replacing existing files. Keep the original files until the migration is verified. Free itch.io downloads use `.emuhub/ROMs/playdate/` too. The library holds up to 63 user bundles.
