@@ -147,7 +147,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$TAG" build/q2/q2-playdate-card.zip --clobber
+        # Fails if the file is already there: a published file is never replaced.
+        run: gh release upload "$TAG" build/q2/q2-playdate-card.zip
 
   publish-release:
     name: Publish tested release
