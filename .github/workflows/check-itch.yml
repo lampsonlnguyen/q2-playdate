@@ -175,13 +175,11 @@ jobs:
           flags=(--latest)
           if [[ "$tag" == *-beta.* ]]; then flags=(--prerelease); fi
           gh release create "$tag" dist/q2-playdate-card.zip --target "$GITHUB_SHA" "${flags[@]}" --title "Q2 Playdate $tag" --notes-file - <<'NOTES'
-          Experimental standalone emulator for Shanling Q2 / Q2 Pod. EmuHub availability remains Coming Soon.
+          Experimental standalone emulator for Shanling Q2 / Q2 Pod.
 
-          - Lua, native ARM C and mixed Lua/C game support.
-          - Expanded graphics, fonts, sprites, collision and audio APIs.
-          - itch.io downloader and per-game saves.
-          - Q2 nan2008/FP64 build and Q2 Pod 1.9.6 icons.
-          - Host, SDK example and MIPS smoke tests must pass before publication.
+          - itch.io downloader: updated the web page parser (golang.org/x/net 0.50.0), so a badly made page can no longer hang it in two known ways.
+          - Game frames are scaled with exact area averaging.
+          - Includes everything in v0.2.0.
 
           Extract q2-playdate-card.zip to the microSD root, preserving .playdate. Put game bundles in .emuhub/ROMs/playdate/; saves and logs live in .emuhub/q2-playdate/. Keep existing games and saves until migration is verified.
           Physical-device performance and individual game compatibility remain unverified. Encrypted games are unsupported; some SDK APIs are incomplete. Report errors with q2-playdate/last-error.txt.
