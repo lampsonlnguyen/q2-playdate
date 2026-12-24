@@ -1842,7 +1842,7 @@ static uint8_t *launch_card(const LaunchAnim *anim, const char *bundle, const ch
         image_free(image);
     /* No card: the game's name, on two lines when it is long. */
     char text[160];
-    snprintf(text, sizeof text, "%s", name);
+    snprintf(text, sizeof text - 3, "%s", name);   /* room for the "..." */
     size_t length = strlen(text);
     if (length > 14) {
         char *space = NULL;
@@ -1873,7 +1873,7 @@ static uint8_t *launch_card(const LaunchAnim *anim, const char *bundle, const ch
 static void draw_launch_name(uint32_t *view, const char *name, uint32_t colour)
 {
     char text[160];
-    snprintf(text, sizeof text, "%s", name);
+    snprintf(text, sizeof text - 3, "%s", name);   /* room for the "..." */
     for (char *p = text; *p; p++)
         if (*p == '\n')
             *p = ' ';

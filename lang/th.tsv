@@ -1,0 +1,51 @@
+# ภาษาไทย
+%zu games	%zu games	เกม: %zu
+%zu of %zu	%zu of %zu	%zu / %zu
+<  Previous page	<  Previous page	<  ก่อนหน้า
+Added to your library	Added to your library	เพิ่มลงคลังแล้ว
+Another installation is in progress	Another installation is in progress	รอดาวน์โหลดให้เสร็จ
+Archive contains multiple Playdate bundles	Archive contains multiple Playdate bundles	มีบางอย่างผิดพลาด ลองใหม่
+Archive file size mismatch	Archive file size mismatch	มีบางอย่างผิดพลาด ลองใหม่
+Back	Back	กลับ
+Bundle exceeds 64 MiB unpacked	Bundle exceeds 64 MiB unpacked	ไฟล์ใหญ่เกินไปสำหรับ Q2
+Cancel	Cancel	ยกเลิก
+Centre	Centre	ปุ่มกลาง
+Choose	Choose	เลือก
+Controller:  Menu pauses  -  right stick or triggers crank	Controller:  Menu pauses  -  right stick or triggers crank	จอย: Menu หยุดชั่วคราว ก้านขวาหมุนข้อเหวี่ยง
+Could not reach itch.io. Check Q2 Wi-Fi	Could not reach itch.io. Check Q2 Wi-Fi	ไม่มีการเชื่อมต่อ ตรวจ Wi-Fi
+Could not read the itch.io catalog	Could not read the itch.io catalog	มีบางอย่างผิดพลาด ลองใหม่
+Could not start itch.io helper	Could not start itch.io helper	มีบางอย่างผิดพลาด ลองใหม่
+Couldn't run this game	Couldn't run this game	เริ่มเกมนี้ไม่ได้
+Crank Demo	Crank Demo	Crank Demo
+Dismiss	Dismiss	ตกลง
+Download	Download	ดาวน์โหลด
+Download exceeds 48 MiB	Download exceeds 48 MiB	ไฟล์ใหญ่เกินไปสำหรับ Q2
+Download incomplete or too large	Download incomplete or too large	ดาวน์โหลดไม่สำเร็จ
+Downloading	Downloading	กำลังดาวน์โหลด
+Downloading. Return cancels.	Downloading. Return cancels.	กำลังดาวน์โหลด. ปุ่มกลับ: ยกเลิก
+Exit to Q2 Pod	Exit to Q2 Pod	ออกไป Q2 Pod
+Game Library	Game Library	คลังเพลง
+Get Games	Get Games	หาเกม
+Helper unavailable. Check Wi-Fi and card files.	Helper unavailable. Check Wi-Fi and card files.	มีบางอย่างผิดพลาด ลองใหม่
+Invalid catalog page	Invalid catalog page	มีบางอย่างผิดพลาด ลองใหม่
+Loading free Playdate games...	Loading free Playdate games...	กำลังตรวจ itch.io...
+Loading itch.io	Loading itch.io	กำลังตรวจ itch.io...
+Menu	Menu	เมนู
+Next page  >	Next page  >	ถัดไป  >
+No games on this page	No games on this page	ไม่มีเกมที่ตรงกัน
+No supported Playdate bundle in the free files	No supported Playdate bundle in the free files	ไม่มีเกมที่ตรงกัน
+Open the itch.io page for this download	Open the itch.io page for this download	เปิด itch.io บนโทรศัพท์
+Paused	Paused	หยุดชั่วคราว
+Play	Play	เล่น
+Play/Pause	Play/Pause	Play
+Resume	Resume	เล่นต่อ
+Return	Return	ปุ่มกลับ
+Select	Select	เลือก
+This file is too large for the Q2	This file is too large for the Q2	ไฟล์ใหญ่เกินไปสำหรับ Q2
+This game is already in your library	This game is already in your library	มีในคลังแล้ว
+This project requires payment	This project requires payment	ซื้อได้ที่ itch.io
+Unsafe archive path	Unsafe archive path	มีบางอย่างผิดพลาด ลองใหม่
+Unsupported archive entry	Unsupported archive entry	มีบางอย่างผิดพลาด ลองใหม่
+Wheel	Wheel	วงล้อ
+itch.io  -  Page %d	itch.io  -  Page %d	itch.io  -  หน้า %d
+itch.io is busy. Try again later	itch.io is busy. Try again later	itch.io ไม่ว่าง ลองใหม่ภายหลัง

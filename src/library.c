@@ -5,6 +5,7 @@
 
 #include "card.h"
 #include "image.h"
+#include "q2_lang.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -110,14 +111,42 @@ static void round_rect(uint32_t *view, int x, int y, int w, int h, int r, uint32
     }
 }
 
+/* The Q2 Pod language's texts (q2_lang.h), in its own type at about the system font's size.
+ * Names of games and their own menu items are never looked up. */
+typedef struct {
+    uint32_t *view, colour;
+} LangInk;
+
+static void lang_put(void *context, int x, int y, unsigned alpha)
+{
+    const LangInk *ink = context;
+    blend(ink->view, x, y, ink->colour, alpha);
+}
+
+static int lang_size(int percent) { return percent >= 100 ? 20 : percent >= 88 ? 16 : percent >= 76 ? 14 : 13; }
+
+/* A text already in the language: smaller when it's wider than max_width. */
+static int lang_text(uint32_t *view, const char *s, int x, int y, uint32_t colour, int percent,
+                     int align, int max_width)
+{
+    LangInk ink = {view, colour};
+    int slot = lang_size(percent), size = max_width > 0 ? q2l_fit(s, slot, max_width) : slot;
+    int w = q2l_width(s, size);
+    if (max_width > 0 && w > max_width)
+        w = max_width;
+    int left = align == 1 ? x - w / 2 : align == 2 ? x - w : x;
+    q2l_draw(s, size, slot, left, y, left + w, lang_put, &ink);
+    return w;
+}
+
 /* Text at (x, y) (its top), shrunk to `percent` of the font's size;
  * align 0 left, 1 centre, 2 right of x. Clipped to max_width (with ...).
  * Returns the width drawn. */
-static int text(uint32_t *view, const char *s, int x, int y, uint32_t colour, int percent,
-                int align, int max_width)
+static int text_plain(uint32_t *view, const char *s, int x, int y, uint32_t colour, int percent,
+                      int align, int max_width)
 {
     char buffer[256];
-    snprintf(buffer, sizeof buffer, "%s", s);
+    snprintf(buffer, sizeof buffer - 3, "%s", s);   /* room for the "..." */
     int w, h;
     uint8_t *ink = library_text_map(buffer, &w, &h);
     size_t length = strlen(buffer);
@@ -150,8 +179,28 @@ static int text(uint32_t *view, const char *s, int x, int y, uint32_t colour, in
     return dw;
 }
 
+/* The same for one of our own words, in the language Q2 Pod is set to. */
+static int text(uint32_t *view, const char *s, int x, int y, uint32_t colour, int percent,
+                int align, int max_width)
+{
+    const char *translated = q2l_text(s);
+    if (translated != s)
+        return lang_text(view, translated, x, y, colour, percent, align, max_width);
+    return text_plain(view, s, x, y, colour, percent, align, max_width);
+}
+
+/* Text made from one of our formats, so already in the language when there is one. */
+static int text_made(uint32_t *view, const char *s, int x, int y, uint32_t colour, int percent,
+                     int align, int max_width)
+{
+    return (q2l_on() ? lang_text : text)(view, s, x, y, colour, percent, align, max_width);
+}
+
 static int text_width(const char *s, int percent)
 {
+    const char *translated = q2l_text(s);
+    if (translated != s)
+        return q2l_width(translated, lang_size(percent));
     int w, h;
     uint8_t *ink = library_text_map(s, &w, &h);
     free(ink);
@@ -389,11 +438,33 @@ static void draw_card(uint32_t *view, const Game *g, int cx, int cy, double scal
 static void hint(uint32_t *view, int *x, int y, const char *key, const char *label)
 {
     uint32_t chip = theme.light ? launch_mix(theme.box, 0x000000, 26) : launch_mix(theme.box, 0xffffff, 34);
+    if (q2l_on()) {   /* three of them share the line, whatever the language */
+        enum { KEY = 50, LABEL = 46 };
+        const char *k = q2l_text(key);
+        int kw = q2l_width(k, q2l_fit(k, lang_size(72), KEY));
+        if (kw > KEY)
+            kw = KEY;
+        round_rect(view, *x, y, kw + 12, 18, 6, chip, 255);
+        text_made(view, k, *x + 6, y + 3, theme.title, 72, 0, KEY);
+        *x += kw + 12 + 4;
+        *x += text_made(view, q2l_text(label), *x, y + 3, theme.text, 72, 0, *x > 200 ? VIEW_W - 20 - *x : LABEL) + 7;
+        return;
+    }
     int kw = text_width(key, 72) + 12;
     round_rect(view, *x, y, kw, 18, 6, chip, 255);
     text(view, key, *x + 6, y + 3, theme.title, 72, 0, 0);
     *x += kw + 5;
     *x += text(view, label, *x, y + 3, theme.text, 72, 0, 0) + 14;
+}
+
+/* The bar's right side: one of our words, or a line made from one of our formats. */
+static void text_right(uint32_t *view, const char *s)
+{
+    const char *translated = q2l_text(s);
+    if (q2l_on())
+        lang_text(view, translated, VIEW_W - 14, 13, theme.text, 76, 2, 130);
+    else
+        text(view, s, VIEW_W - 14, 13, theme.text, 76, 2, 0);
 }
 
 static void top_bar(uint32_t *view, const char *title, const char *right)
@@ -403,7 +474,7 @@ static void top_bar(uint32_t *view, const char *title, const char *right)
     fill(view, 0, LIB_BAR_H, VIEW_W, 1, theme.light ? 0x000000 : 0xffffff, 22);
     text(view, title, 14, 11, theme.title, 100, 0, 220);
     if (right)
-        text(view, right, VIEW_W - 14, 13, theme.text, 76, 2, 0);
+        text_right(view, right);
 }
 
 void library_draw(uint32_t *view, const Picker *picker, const LibraryState *state)
@@ -413,11 +484,14 @@ void library_draw(uint32_t *view, const Picker *picker, const LibraryState *stat
 
     /* Top bar: the title, how many games, and Get Games. */
     top_bar(view, "Playdate", NULL);
-    char count[32];
-    snprintf(count, sizeof count, "%zu game%s", picker->count, picker->count == 1 ? "" : "s");
-    text(view, count, 100, 14, theme.text, 76, 0, 0);
+    char count[64];
+    if (q2l_on())
+        snprintf(count, sizeof count, q2l_format("%zu games"), picker->count);
+    else
+        snprintf(count, sizeof count, "%zu game%s", picker->count, picker->count == 1 ? "" : "s");
+    text_made(view, count, 100, 14, theme.text, 76, 0, q2l_on() ? LIB_GET_X - 108 : 0);
     round_rect(view, LIB_GET_X, LIB_GET_Y, LIB_GET_W, LIB_GET_H, 12, theme.pick, 255);
-    text(view, "Get Games", LIB_GET_X + LIB_GET_W / 2, LIB_GET_Y + 5, 0xffffff, 82, 1, 0);
+    text(view, "Get Games", LIB_GET_X + LIB_GET_W / 2, LIB_GET_Y + 5, 0xffffff, 82, 1, q2l_on() ? LIB_GET_W - 12 : 0);
 
     /* Cover flow: farthest first, the selected card last (on top). */
     int cy = LIB_CARD_Y + (LIB_CARD_H + 16) / 2;
@@ -448,9 +522,9 @@ void library_draw(uint32_t *view, const Picker *picker, const LibraryState *stat
     const Game *g = game_at(picker, picker->selected);
     int ty = LIB_CARD_Y + LIB_CARD_H + 16 + 20;
     if (g) {
-        text(view, g->name, VIEW_W / 2, ty, theme.title, 112, 1, VIEW_W - 40);
+        text_plain(view, g->name, VIEW_W / 2, ty, theme.title, 112, 1, VIEW_W - 40);
         if (g->author[0])
-            text(view, g->author, VIEW_W / 2, ty + 26, theme.text, 80, 1, VIEW_W - 60);
+            text_plain(view, g->author, VIEW_W / 2, ty + 26, theme.text, 80, 1, VIEW_W - 60);
     }
     /* position dots */
     if (picker->count > 1 && picker->count <= 24) {
@@ -462,8 +536,8 @@ void library_draw(uint32_t *view, const Picker *picker, const LibraryState *stat
                        (size_t)i == picker->selected ? 255 : 110);
     } else if (picker->count > 24) {
         char where[32];
-        snprintf(where, sizeof where, "%zu of %zu", picker->selected + 1, picker->count);
-        text(view, where, VIEW_W / 2, ty + 48, theme.text, 72, 1, 0);
+        snprintf(where, sizeof where, q2l_format("%zu of %zu"), picker->selected + 1, picker->count);
+        text_made(view, where, VIEW_W / 2, ty + 48, theme.text, 72, 1, 0);
     }
 
     /* Hints. */
@@ -509,7 +583,10 @@ void library_draw_menu(uint32_t *view, const LibraryState *state, const char *ga
             fill(view, LIB_MENU_X + 16, y - 6, LIB_MENU_W - 32, 1, theme.text, 70);
         if (on)
             round_rect(view, LIB_MENU_X + 8, y, LIB_MENU_W - 16, LIB_ROW_H - 4, 9, theme.pick, 255);
-        text(view, label, LIB_MENU_X + 22, y + 8, on ? 0xffffff : theme.title, 92, 0, LIB_MENU_W - 44);
+        if (r < 3)
+            text(view, label, LIB_MENU_X + 22, y + 8, on ? 0xffffff : theme.title, 92, 0, LIB_MENU_W - 44);
+        else   /* the game's own item: as the game wrote it */
+            text_plain(view, label, LIB_MENU_X + 22, y + 8, on ? 0xffffff : theme.title, 92, 0, LIB_MENU_W - 44);
     }
     int hx = 14;
     hint(view, &hx, VIEW_H - 28, "Wheel", "Choose");
@@ -598,8 +675,8 @@ void library_draw_store(uint32_t *view, const StoreView *store)
 {
     ensure_theme();
     memcpy(view, backdrop, sizeof backdrop);
-    char right[32];
-    snprintf(right, sizeof right, "itch.io  -  Page %d", store->page > 0 ? store->page : 1);
+    char right[64];
+    snprintf(right, sizeof right, q2l_format("itch.io  -  Page %d"), store->page > 0 ? store->page : 1);
     top_bar(view, "Get Games", right);
 
     uint32_t panel = theme.light ? launch_mix(theme.box, 0xffffff, 150) : launch_mix(theme.box, 0xffffff, 22);
@@ -620,12 +697,12 @@ void library_draw_store(uint32_t *view, const StoreView *store)
         if (kind == 0) {
             store_icon(view, px + 10, y + 2, store->labels[item], 0);
             int busy_here = on && store->busy == 2;
-            text(view, store->labels[item], px + 46, y + 8, ink, 90, 0, pw - 60 - (on ? 90 : 0));
+            text_plain(view, store->labels[item], px + 46, y + 8, ink, 90, 0, pw - 60 - (on ? 90 : 0));
             if (on && !busy_here)
-                text(view, "Download", px + pw - 14, y + 9, 0xffffff, 74, 2, 0);
+                text(view, "Download", px + pw - 14, y + 9, 0xffffff, 74, 2, q2l_on() ? 82 : 0);
         } else {
             const char *label = kind == 1 ? "Next page  >" : "<  Previous page";
-            text(view, label, px + pw / 2, y + 8, on ? 0xffffff : theme.pick, 90, 1, 0);
+            text(view, label, px + pw / 2, y + 8, on ? 0xffffff : theme.pick, 90, 1, q2l_on() ? pw - 40 : 0);
         }
     }
     if (store->rows > STORE_ROWS) {
@@ -642,10 +719,10 @@ void library_draw_store(uint32_t *view, const StoreView *store)
         const char *what = store->busy == 2 ? "Downloading" : "Loading itch.io";
         char line[160];
         if (store->busy == 2 && store->selected < store->rows)
-            snprintf(line, sizeof line, "%s %s", what, store->labels[store->selected]);
+            snprintf(line, sizeof line, q2l_on() ? "%s: %s" : "%s %s", q2l_text(what), store->labels[store->selected]);
         else
-            snprintf(line, sizeof line, "%s", what);
-        text(view, line, 16, sy - 2, theme.title, 78, 0, VIEW_W - 32);
+            snprintf(line, sizeof line, "%s", q2l_text(what));
+        text_made(view, line, 16, sy - 2, theme.title, 78, 0, VIEW_W - 32);
         int bx = 16, bw = VIEW_W - 32, by = sy + 16;
         round_rect(view, bx, by, bw, 5, 3, theme.text, 60);
         int seg = bw / 4, pos = (int)(store->tick * 6 % (unsigned)(bw + seg)) - seg;
@@ -765,5 +842,5 @@ void library_draw_controls(uint32_t *view, const ControlsView *c)
     round_rect(view, CTRL_MENU_X, CTRL_MENU_Y, CTRL_MENU_W, CTRL_MENU_H, 12,
                c->menu_down ? theme.pick : body, 255);
     text(view, "Menu", CTRL_MENU_X + CTRL_MENU_W / 2, CTRL_MENU_Y + 5,
-         c->menu_down ? 0xffffff : theme.title, 78, 1, 0);
+         c->menu_down ? 0xffffff : theme.title, 78, 1, q2l_on() ? CTRL_MENU_W - 8 : 0);
 }

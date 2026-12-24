@@ -179,3 +179,8 @@ make card BUILD=build/q2 Q2_SYSROOT=$PWD/build/q2-sysroot CPPFLAGS=-I<zlib>/incl
 The [Q2 has 128 MB of RAM with no swap](https://github.com/DiamondBond/q2-pod/blob/main/docs/hardware.md). Measure runtime memory and frame pacing alongside Q2 Pod on physical hardware. The touch wheel can stand in for crank rotation, while games that require precise crank angles or simultaneous D-pad input need individual testing.
 
 Games must be unpacked and unencrypted; encrypted Catalog games are unsupported. C games run under emulation, so heavy games may run below full speed on the Q2's CPU.
+
+## Languages
+
+The menus show the language Q2 Pod is set to, in 33 languages. The translations are part of the app; see
+[lang/README.md](lang/README.md) to correct one.

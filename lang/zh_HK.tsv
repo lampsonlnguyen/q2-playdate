@@ -1,0 +1,51 @@
+# 繁體中文
+%zu games	%zu games	遊戲: %zu
+%zu of %zu	%zu of %zu	%zu / %zu
+<  Previous page	<  Previous page	<  上一頁
+Added to your library	Added to your library	已加入遊戲庫
+Another installation is in progress	Another installation is in progress	請等待下載完成
+Archive contains multiple Playdate bundles	Archive contains multiple Playdate bundles	出錯了，請重試
+Archive file size mismatch	Archive file size mismatch	出錯了，請重試
+Back	Back	返回
+Bundle exceeds 64 MiB unpacked	Bundle exceeds 64 MiB unpacked	檔案對 Q2 來說太大
+Cancel	Cancel	取消
+Centre	Centre	中鍵
+Choose	Choose	選擇
+Controller:  Menu pauses  -  right stick or triggers crank	Controller:  Menu pauses  -  right stick or triggers crank	手掣: Menu 暫停，右搖桿轉動曲柄
+Could not reach itch.io. Check Q2 Wi-Fi	Could not reach itch.io. Check Q2 Wi-Fi	沒有連線，請檢查 Wi-Fi
+Could not read the itch.io catalog	Could not read the itch.io catalog	出錯了，請重試
+Could not start itch.io helper	Could not start itch.io helper	出錯了，請重試
+Couldn't run this game	Couldn't run this game	此遊戲無法啟動
+Crank Demo	Crank Demo	Crank Demo
+Dismiss	Dismiss	確定
+Download	Download	下載
+Download exceeds 48 MiB	Download exceeds 48 MiB	檔案對 Q2 來說太大
+Download incomplete or too large	Download incomplete or too large	下載失敗
+Downloading	Downloading	下載中
+Downloading. Return cancels.	Downloading. Return cancels.	下載中. 返回鍵: 取消
+Exit to Q2 Pod	Exit to Q2 Pod	退出到 Q2 Pod
+Game Library	Game Library	曲庫
+Get Games	Get Games	取得遊戲
+Helper unavailable. Check Wi-Fi and card files.	Helper unavailable. Check Wi-Fi and card files.	出錯了，請重試
+Invalid catalog page	Invalid catalog page	出錯了，請重試
+Loading free Playdate games...	Loading free Playdate games...	正在檢查 itch.io...
+Loading itch.io	Loading itch.io	正在檢查 itch.io...
+Menu	Menu	選單
+Next page  >	Next page  >	下一步  >
+No games on this page	No games on this page	沒有符合的遊戲
+No supported Playdate bundle in the free files	No supported Playdate bundle in the free files	沒有符合的遊戲
+Open the itch.io page for this download	Open the itch.io page for this download	請在手機上開啟 itch.io
+Paused	Paused	已暫停
+Play	Play	開始
+Play/Pause	Play/Pause	Play
+Resume	Resume	繼續
+Return	Return	返回鍵
+Select	Select	選擇
+This file is too large for the Q2	This file is too large for the Q2	檔案對 Q2 來說太大
+This game is already in your library	This game is already in your library	已在遊戲庫中
+This project requires payment	This project requires payment	請在 itch.io 購買
+Unsafe archive path	Unsafe archive path	出錯了，請重試
+Unsupported archive entry	Unsupported archive entry	出錯了，請重試
+Wheel	Wheel	滾輪
+itch.io  -  Page %d	itch.io  -  Page %d	itch.io  -  頁 %d
+itch.io is busy. Try again later	itch.io is busy. Try again later	itch.io 繁忙，請稍後再試

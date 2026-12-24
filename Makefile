@@ -102,9 +102,9 @@ build/collisions_lua.h: src/collisions.lua tools/embed_lua.py
 NATIVE_SOURCES := src/native.c src/native_table.c src/native_api.c src/native_gfx.c src/native_sprite.c src/native_sound.c src/native_lua.c src/native_json.c
 NATIVE_HEADERS := src/native.h src/native_api.h src/native_table.h src/native_lua.h src/video.h
 
-$(BUILD)/q2-playdate: src/runner.c src/card.c src/card.h src/bundle.h src/file.c src/file.h src/image.c src/image.h src/system_font.c src/picker.c src/picker.h src/video.c src/video.h src/lua_sound.c src/sound.h src/runtime.c src/runtime.h src/itch.c src/itch.h src/launch_anim.c src/launch_anim.h src/library.c src/library.h src/pad.c src/pad.h $(NATIVE_SOURCES) $(NATIVE_HEADERS) build/json_lua.h build/collisions_lua.h build/compat_lua.h src/compat.lua Makefile $(LUA_DIR)/.pinned $(TINYALSA_DIR)/.pinned $(MINIMP3_DIR)/.pinned $(UNICORN_BUILD)/.built $(Q2_DEPS)
+$(BUILD)/q2-playdate: src/runner.c src/card.c src/card.h src/bundle.h src/file.c src/file.h src/image.c src/image.h src/system_font.c src/picker.c src/picker.h src/video.c src/video.h src/lua_sound.c src/sound.h src/runtime.c src/runtime.h src/itch.c src/itch.h src/launch_anim.c src/launch_anim.h src/library.c src/library.h src/q2_lang.c src/q2_lang.h src/pad.c src/pad.h $(NATIVE_SOURCES) $(NATIVE_HEADERS) build/json_lua.h build/collisions_lua.h build/compat_lua.h src/compat.lua Makefile $(LUA_DIR)/.pinned $(TINYALSA_DIR)/.pinned $(MINIMP3_DIR)/.pinned $(UNICORN_BUILD)/.built $(Q2_DEPS)
 	mkdir -p $(BUILD)
-	$(CC) $(CPPFLAGS) $(Q2_CPPFLAGS) $(CFLAGS) -DQ2_BUILD_ID='"$(BUILD_ID)"' -Ibuild -I$(LUA_DIR) -I$(TINYALSA_DIR)/include -I$(UNICORN_SRC)/include -I$(MINIMP3_DIR) $(LDFLAGS) -o $@ src/runner.c src/card.c src/file.c src/image.c src/system_font.c src/picker.c src/video.c src/lua_sound.c src/runtime.c src/itch.c src/launch_anim.c src/library.c src/pad.c $(NATIVE_SOURCES) $(TINYALSA_SOURCES) $(LUA_SOURCES) \
+	$(CC) $(CPPFLAGS) $(Q2_CPPFLAGS) $(CFLAGS) -DQ2_BUILD_ID='"$(BUILD_ID)"' -Ibuild -I$(LUA_DIR) -I$(TINYALSA_DIR)/include -I$(UNICORN_SRC)/include -I$(MINIMP3_DIR) $(LDFLAGS) -o $@ src/runner.c src/card.c src/file.c src/image.c src/system_font.c src/picker.c src/video.c src/lua_sound.c src/runtime.c src/itch.c src/launch_anim.c src/library.c src/q2_lang.c src/pad.c $(NATIVE_SOURCES) $(TINYALSA_SOURCES) $(LUA_SOURCES) \
 		-Wl,--start-group $(UNICORN_LIBS) -Wl,--end-group -lm -lz -pthread $(UNICORN_EXTRA_LIBS)
 
 build/luac: Makefile $(LUA_DIR)/.pinned
@@ -178,9 +178,12 @@ card: $(BUILD)/q2-playdate $(BUILD)/q2-playdate-itch $(PDC_DEP) icon.png icon-40
 	cp $(UNICORN_SRC)/COPYING.LGPL2 $(BUILD)/card/.playdate/Unicorn-COPYING.LGPL2.txt
 	cp $(UNICORN_SRC)/COPYING_GLIB $(BUILD)/card/.playdate/Unicorn-COPYING_GLIB.txt
 	cp licenses/DejaVu-LICENSE.txt $(BUILD)/card/.playdate/
+	python3 tools/langpack.py check
+	mkdir -p $(BUILD)/card/.playdate/lang
+	cp lang/*.q2l $(BUILD)/card/.playdate/lang/
 	"$(PDC)" demo $(BUILD)/card/.playdate/demo.pdx
 	"$(PDC)" demos/save-tone $(BUILD)/card/.playdate/games/Save-and-Tone.pdx
-	cd $(BUILD)/card && rm -f ../q2-playdate-card.zip && zip -q -r ../q2-playdate-card.zip .playdate/q2app .playdate/icon.png .playdate/icon-40.png .playdate/pane.png .playdate/launch.q2la .playdate/q2-playdate .playdate/q2-playdate-itch .playdate/itch-ca.pem .playdate/NOTICE .playdate/NextUI-Itchio-Pak-LICENSE .playdate/COPYING .playdate/Go-license.txt .playdate/x-net-license.txt .playdate/LICENSE .playdate/Lua-license.html .playdate/TinyALSA-license.txt .playdate/Unicorn-COPYING.txt .playdate/Unicorn-COPYING.LGPL2.txt .playdate/Unicorn-COPYING_GLIB.txt .playdate/DejaVu-LICENSE.txt .playdate/demo.pdx .playdate/games/
+	cd $(BUILD)/card && rm -f ../q2-playdate-card.zip && zip -q -r ../q2-playdate-card.zip .playdate/q2app .playdate/icon.png .playdate/icon-40.png .playdate/pane.png .playdate/launch.q2la .playdate/q2-playdate .playdate/q2-playdate-itch .playdate/itch-ca.pem .playdate/NOTICE .playdate/NextUI-Itchio-Pak-LICENSE .playdate/COPYING .playdate/Go-license.txt .playdate/x-net-license.txt .playdate/LICENSE .playdate/Lua-license.html .playdate/TinyALSA-license.txt .playdate/Unicorn-COPYING.txt .playdate/Unicorn-COPYING.LGPL2.txt .playdate/Unicorn-COPYING_GLIB.txt .playdate/DejaVu-LICENSE.txt .playdate/demo.pdx .playdate/games/ .playdate/lang/
 
 .PHONY: native-probe check-native
 native-probe: $(BUILD)/native-probe $(BUILD)/native.pdx/pdex.bin

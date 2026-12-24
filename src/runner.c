@@ -15,6 +15,7 @@
 #include "image.h"
 #include "native_api.h"
 #include "native_lua.h"
+#include "q2_lang.h"
 #include "runtime.h"
 
 enum { MAX_PDZ = 8 * 1024 * 1024, MAX_CHUNK = 2 * 1024 * 1024 };
@@ -636,6 +637,7 @@ static int run_native_headless(const char *bundle)
 
 int main(int argc, char **argv)
 {
+    (void)q2l_init_app();   /* the language Q2 Pod is set to; English without one */
     if (argc == 2 && strcmp(argv[1], "--version") == 0) {
         puts(Q2_BUILD_ID);
         return 0;
